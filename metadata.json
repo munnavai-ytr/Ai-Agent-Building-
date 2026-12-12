@@ -1,0 +1,6 @@
+{
+  "name": "AI App Builder",
+  "description": "No-code AI app builder that turns plain-language prompts into live working HTML or React apps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
