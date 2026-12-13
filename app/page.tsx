@@ -1,64 +1,37 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ApiRequestError,
+  AppPlan,
+  BUILDER_SYSTEM_PROMPT,
+  BuilderResponse,
+  CenterMode,
+  ChatMessage,
+  createEmptyProject,
+  FailedAction,
+  Framework,
+  GeneratedFile,
+  isAbortError,
+  isBuilderResponseValid,
+  isPlanValid,
+  makeId,
+  mergeFiles,
+  MobileTab,
+  normalizeProjectForHistory,
+  OPENROUTER_MODEL,
+  OPENROUTER_URL,
+  parseJSON,
+  PLANNER_SYSTEM_PROMPT,
+  PlanStep,
+  ProjectHistoryRecord,
+  ProjectState,
+  StepStatus,
+  ViewState,
+} from '@/lib/builder-shared';
 
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const OPENROUTER_MODEL = 'meta/muse-ember-1.1:free';
 const STORAGE_KEY_API = 'appbuilder_openrouter_key';
 const STORAGE_KEY_PROJECT = 'appbuilder_project_v1';
-
-type Framework = 'html' | 'react';
-type ViewState = 'home' | 'ide';
-type BuildStatus = 'idle' | 'building' | 'ready' | 'error';
-type StepStatus = 'pending' | 'active' | 'done' | 'error';
-type MobileTab = 'preview' | 'chat' | 'files';
-type CenterMode = 'preview' | 'code';
-
-interface GeneratedFile {
-  path: string;
-  content: string;
-}
-
-interface PlanStep {
-  title: string;
-  goal: string;
-  files: string[];
-}
-
-interface AppPlan {
-  title: string;
-  summary: string;
-  designStyle?: string;
-  features?: string[];
-  steps: PlanStep[];
-}
-
-interface ChatMessage {
-  id: string;
-  role: 'user' | 'ai';
-  text: string;
-}
-
-type FailedAction =
-  | { type: 'planner'; prompt: string; framework: Framework }
-  | { type: 'buildStep'; stepIndex: number }
-  | { type: 'followup'; userMessage: string };
-
-interface ProjectState {
-  prompt: string;
-  framework: Framework;
-  title: string;
-  files: GeneratedFile[];
-  plan: AppPlan | null;
-  stepStatuses: StepStatus[];
-  messages: ChatMessage[];
-  status: BuildStatus;
-  phaseText: string;
-  errorMessage: string | null;
-  failedAction: FailedAction | null;
-  previewKey: number;
-  activeFile: string | null;
-}
 
 interface PersistedData {
   currentView: ViewState;
@@ -69,18 +42,6 @@ interface PersistedData {
 const HISTORY_DB_NAME = 'ai-app-builder-db';
 const HISTORY_DB_VERSION = 1;
 const HISTORY_STORE = 'projects';
-
-interface ProjectHistoryRecord {
-  id: string;
-  title: string;
-  framework: Framework;
-  prompt: string;
-  createdAt: number;
-  updatedAt: number;
-  pinned?: boolean;
-  pinnedAt?: number;
-  project: ProjectState;
-}
 
 function openHistoryDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -165,46 +126,7 @@ async function idbDeleteProject(id: string): Promise<void> {
   }
 }
 
-function normalizeProjectForHistory(p: ProjectState): ProjectState {
-  if (p.status === 'building') {
-    return {
-      ...p,
-      status: p.plan ? 'ready' : 'error',
-      phaseText: p.plan ? 'Ready' : 'Error',
-    };
-  }
-  return p;
-}
 
-const PLANNER_SYSTEM_PROMPT = `You are a senior product planner for a no-code app builder. The user will describe an app idea. Plan it completely yourself: what the app is, its sections, features, data and interactions, and visual style. Return ONLY valid JSON, no markdown, no explanation outside the JSON. Schema: { title: string, summary: string (1-2 lines), designStyle: string (short), features: array of 3-5 short strings, steps: array of exactly 4 to 5 objects { title: string, goal: string (what this step builds), files: array of file paths } }. Steps must be in logical build order: 1) layout/structure, 2) UI components and styling, 3) core functionality and interactivity, 4) data/polish/responsive, 5) final polish if needed. Keep steps simple enough that each step's code fits in one response.`;
-
-const BUILDER_SYSTEM_PROMPT = `You are an expert front-end developer inside a no-code app builder. You receive the app idea, the full plan, the current step goal, and the current files. Build ONLY the current step's goal, but always return COMPLETE, full file contents (never partial patches or fragments), so the app runs after every step. Return ONLY valid JSON, no markdown, no explanation outside JSON. Schema: { explanation: string (one short friendly line about what you just built), files: array of { path: string, content: string } }. The app you generate must look modern and beautiful, be fully responsive, have realistic sample data, and every button/interaction must actually work with JavaScript. No lorem ipsum. No emojis in the generated app — use text or simple inline SVG/CSS shapes. No external CDNs except optionally Google Fonts.
-
-FRAMEWORK FILE RULES:
-- HTML mode: ALWAYS exactly one file, path "index.html", containing a complete standalone HTML document (DOCTYPE, head with style, body, inline script at the end). All CSS in a style tag, all JS in a script tag. No separate files, no CDN libraries except optional Google Fonts. Vanilla CSS + vanilla JS only.
-- React mode: ALWAYS exactly these three complete files on every step: "index.html" (simple document with a title and div id root), "src/App.jsx", "src/index.css". In App.jsx: write plain JSX with NO import or export statements; access hooks via destructuring like const { useState, useEffect, useRef, useMemo } = React; define function App() and any helper components in the same file, using normal JSX and React.createElement-free syntax (the preview compiles JSX in browser). In index.css: normal CSS classes only, NO Tailwind directives, NO @apply. No external libraries. CRITICAL: Any import or export statement in App.jsx will crash the preview. Hooks come ONLY from the global React object via destructuring (const { useState } = React;). Before answering, double-check: zero import lines, zero export lines.`;
-
-function createEmptyProject(): ProjectState {
-  return {
-    prompt: '',
-    framework: 'html',
-    title: 'Untitled App',
-    files: [],
-    plan: null,
-    stepStatuses: [],
-    messages: [],
-    status: 'idle',
-    phaseText: '',
-    errorMessage: null,
-    failedAction: null,
-    previewKey: 1,
-    activeFile: null,
-  };
-}
-
-function makeId(): string {
-  return `${new Date().getTime()}-${Math.random().toString(36).slice(2, 8)}`;
-}
 
 /* ---------------- Inline SVG Icons ---------------- */
 
@@ -355,63 +277,6 @@ function formatRelativeTime(ts: number): string {
   return new Date(ts).toLocaleDateString();
 }
 
-class ApiRequestError extends Error {
-  isApiError = true;
-  constructor(message: string) {
-    super(message);
-    this.name = 'ApiRequestError';
-  }
-}
-
-function normalizeFilePath(path: string, framework: Framework): string {
-  const cleaned = path.trim().replace(/^\.\//, '').replace(/^\/+/, '');
-  if (framework === 'html') {
-    if (cleaned.endsWith('.html')) return 'index.html';
-    return cleaned || 'index.html';
-  }
-  if (cleaned === 'App.jsx' || cleaned === 'src/App.js' || cleaned === 'App.js') {
-    return 'src/App.jsx';
-  }
-  if (cleaned === 'index.css' || cleaned === 'App.css' || cleaned === 'src/App.css') {
-    return 'src/index.css';
-  }
-  if (cleaned === 'public/index.html') {
-    return 'index.html';
-  }
-  return cleaned;
-}
-
-function mergeFiles(
-  existing: GeneratedFile[],
-  incoming: GeneratedFile[],
-  framework: Framework
-): { merged: GeneratedFile[]; changedPaths: string[] } {
-  const map = new Map<string, string>();
-  for (const f of existing) {
-    map.set(f.path, f.content);
-  }
-  const changedPaths: string[] = [];
-  for (const f of incoming) {
-    const norm = normalizeFilePath(f.path, framework);
-    if (map.get(norm) !== f.content) {
-      changedPaths.push(norm);
-    }
-    map.set(norm, f.content);
-  }
-  const order = framework === 'react' ? ['index.html', 'src/App.jsx', 'src/index.css'] : ['index.html'];
-  const merged: GeneratedFile[] = [];
-  for (const p of order) {
-    if (map.has(p)) {
-      merged.push({ path: p, content: map.get(p)! });
-      map.delete(p);
-    }
-  }
-  for (const [path, content] of map.entries()) {
-    merged.push({ path, content });
-  }
-  return { merged, changedPaths };
-}
-
 function getFileColorClass(path: string): string {
   const lower = path.toLowerCase();
   if (lower.endsWith('.html')) return 'text-orange-400';
@@ -420,61 +285,67 @@ function getFileColorClass(path: string): string {
   return 'text-[#9C9CA8]';
 }
 
-function parseJSON<T>(content: string, validate: (data: unknown) => data is T): T {
-  let text = content.trim();
-  // Remove markdown code fences if present
-  text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  const firstBrace = text.indexOf('{');
-  const lastBrace = text.lastIndexOf('}');
-  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
-    throw new Error('Response did not contain a JSON object.');
+async function callServerProxy(
+  apiKey: string,
+  systemPrompt: string,
+  userContent: string,
+  temperature: number,
+  signal?: AbortSignal
+): Promise<string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey) {
+    headers['x-openrouter-key'] = apiKey;
   }
-  const jsonSlice = text.slice(firstBrace, lastBrace + 1);
-  const parsed: unknown = JSON.parse(jsonSlice);
-  if (!validate(parsed)) {
-    throw new Error('JSON did not match the expected schema.');
+
+  let response: Response;
+  try {
+    response = await fetch('/api/build', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        mode: 'proxy',
+        systemPrompt,
+        userContent,
+        temperature,
+      }),
+      signal,
+    });
+  } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
+    throw new ApiRequestError(
+      'Network error while connecting to the build server. Check your connection and press Retry.'
+    );
   }
-  return parsed;
-}
 
-function isPlanValid(data: unknown): data is AppPlan {
-  if (!data || typeof data !== 'object') return false;
-  const obj = data as Record<string, unknown>;
-  if (typeof obj.title !== 'string' || !obj.title.trim()) return false;
-  if (typeof obj.summary !== 'string' || !obj.summary.trim()) return false;
-  if (!Array.isArray(obj.steps) || obj.steps.length < 1) return false;
-  for (const s of obj.steps) {
-    if (!s || typeof s !== 'object') return false;
-    const step = s as Record<string, unknown>;
-    if (typeof step.title !== 'string' || typeof step.goal !== 'string') return false;
+  let data: Record<string, unknown>;
+  try {
+    data = (await response.json()) as Record<string, unknown>;
+  } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
+    throw new ApiRequestError(
+      `Build server returned an unexpected response (HTTP ${response.status}). Press Retry to try again.`
+    );
   }
-  return true;
-}
 
-interface BuilderResponse {
-  explanation: string;
-  files: GeneratedFile[];
-}
-
-function isBuilderResponseValid(data: unknown): data is BuilderResponse {
-  if (!data || typeof data !== 'object') return false;
-  const obj = data as Record<string, unknown>;
-  if (typeof obj.explanation !== 'string') return false;
-  if (!Array.isArray(obj.files) || obj.files.length < 1) return false;
-  for (const f of obj.files) {
-    if (!f || typeof f !== 'object') return false;
-    const file = f as Record<string, unknown>;
-    if (typeof file.path !== 'string' || typeof file.content !== 'string') return false;
+  if (!response.ok) {
+    const msg =
+      typeof data.error === 'string' && data.error
+        ? data.error
+        : `Build request failed (HTTP ${response.status}). Press Retry to try again.`;
+    throw new ApiRequestError(msg);
   }
-  return true;
-}
 
-function isAbortError(err: unknown, signal?: AbortSignal): boolean {
-  return (
-    !!signal?.aborted ||
-    (err instanceof Error && err.name === 'AbortError') ||
-    (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError')
-  );
+  const content = data.content;
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new ApiRequestError('The AI returned an empty response. Press Retry to try again.');
+  }
+  return content;
 }
 
 async function callOpenRouter(
@@ -555,8 +426,12 @@ async function callAI(
   systemPrompt: string,
   userContent: string,
   temperature: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  preferServerProxy = true
 ): Promise<string> {
+  if (preferServerProxy) {
+    return callServerProxy(apiKey, systemPrompt, userContent, temperature, signal);
+  }
   return callOpenRouter(
     apiKey,
     [
@@ -574,30 +449,41 @@ async function callAIJson<T>(
   userContent: string,
   temperature: number,
   validate: (data: unknown) => data is T,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  preferServerProxy = true
 ): Promise<T> {
-  const firstRaw = await callAI(apiKey, systemPrompt, userContent, temperature, signal);
+  const firstRaw = await callAI(
+    apiKey,
+    systemPrompt,
+    userContent,
+    temperature,
+    signal,
+    preferServerProxy
+  );
   try {
     return parseJSON(firstRaw, validate);
   } catch (err) {
     if (isAbortError(err, signal)) {
       throw err;
     }
-    // Auto-retry ONCE on JSON parse/validation failure
-    const retryRaw = await callOpenRouter(
-      apiKey,
-      [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userContent },
-        { role: 'assistant', content: firstRaw },
-        {
-          role: 'user',
-          content: 'Your previous output was not valid JSON. Return ONLY valid JSON, no markdown, no explanation.',
-        },
-      ],
-      temperature,
-      signal
-    );
+    const retryPrompt = `${userContent}\n\nYour previous output was not valid JSON:\n${firstRaw.slice(0, 600)}\n\nReturn ONLY valid JSON, no markdown, no explanation.`;
+    const retryRaw = preferServerProxy
+      ? await callServerProxy(apiKey, systemPrompt, retryPrompt, temperature, signal)
+      : await callOpenRouter(
+          apiKey,
+          [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userContent },
+            { role: 'assistant', content: firstRaw },
+            {
+              role: 'user',
+              content:
+                'Your previous output was not valid JSON. Return ONLY valid JSON, no markdown, no explanation.',
+            },
+          ],
+          temperature,
+          signal
+        );
     try {
       return parseJSON(retryRaw, validate);
     } catch (retryErr) {
@@ -811,6 +697,13 @@ export default function AIAppBuilderPage() {
   const [savedApiKey, setSavedApiKey] = useState('');
   const [keyErrorText, setKeyErrorText] = useState('');
   const [keyShakeTick, setKeyShakeTick] = useState(0);
+  const [showOptionalKeyRow, setShowOptionalKeyRow] = useState(false);
+
+  // Server & Supabase sync state
+  const [supabaseMode, setSupabaseMode] = useState(false);
+  const [hasServerApiKey, setHasServerApiKey] = useState(false);
+  const supabaseModeRef = useRef(false);
+  const hasServerApiKeyRef = useRef(false);
 
   // IDE & project state
   const [project, setProject] = useState<ProjectState>(createEmptyProject);
@@ -830,7 +723,33 @@ export default function AIAppBuilderPage() {
     currentHistoryIdRef.current = currentHistoryId;
   }, [currentHistoryId]);
 
+  useEffect(() => {
+    supabaseModeRef.current = supabaseMode;
+  }, [supabaseMode]);
+
+  useEffect(() => {
+    hasServerApiKeyRef.current = hasServerApiKey;
+  }, [hasServerApiKey]);
+
   async function refreshHistoryList() {
+    if (supabaseModeRef.current) {
+      try {
+        const res = await fetch('/api/projects', { cache: 'no-store' });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            supabaseConfigured?: boolean;
+            hasServerApiKey?: boolean;
+            projects?: ProjectHistoryRecord[];
+          };
+          if (data.supabaseConfigured && Array.isArray(data.projects)) {
+            setHistoryRecords(data.projects);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to local IndexedDB if server fetch fails
+      }
+    }
     try {
       const all = await idbGetAllProjects();
       setHistoryRecords(all);
@@ -840,6 +759,7 @@ export default function AIAppBuilderPage() {
   }
 
   async function saveProjectToHistory(snapshotInput: ProjectState, now: number): Promise<void> {
+    if (supabaseModeRef.current) return;
     try {
       if (typeof window === 'undefined' || !snapshotInput.prompt) return;
       const snapshot = normalizeProjectForHistory(snapshotInput);
@@ -884,12 +804,35 @@ export default function AIAppBuilderPage() {
     }
   }
 
-  function handleOpenHistoryProject(record: ProjectHistoryRecord) {
+  async function handleOpenHistoryProject(record: ProjectHistoryRecord) {
     setOpenMenuId(null);
-    cancelActiveBuild();
-    const restored = normalizeProjectForHistory(record.project);
-    currentHistoryIdRef.current = record.id;
-    setCurrentHistoryId(record.id);
+    if (!supabaseModeRef.current) {
+      cancelActiveBuild();
+    }
+
+    let chosenRecord = record;
+    if (supabaseModeRef.current) {
+      try {
+        const res = await fetch(`/api/projects?id=${encodeURIComponent(record.id)}`, {
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { project?: ProjectHistoryRecord };
+          if (data.project) {
+            chosenRecord = data.project;
+          }
+        }
+      } catch {
+        // Use the clicked snapshot if refresh fails
+      }
+    }
+
+    const restored = supabaseModeRef.current
+      ? chosenRecord.project
+      : normalizeProjectForHistory(chosenRecord.project);
+
+    currentHistoryIdRef.current = chosenRecord.id;
+    setCurrentHistoryId(chosenRecord.id);
     setProject({ ...restored, previewKey: restored.previewKey || 1 });
     setCenterMode('preview');
     setActiveMobileTab(restored.files.length > 0 ? 'preview' : 'chat');
@@ -899,6 +842,22 @@ export default function AIAppBuilderPage() {
   async function handleTogglePin(id: string, e: React.MouseEvent) {
     e.stopPropagation();
     setOpenMenuId(null);
+    if (supabaseModeRef.current) {
+      const target = historyRecords.find((r) => r.id === id);
+      const nextPinned = !(target?.pinned ?? false);
+      try {
+        await fetch(`/api/projects?id=${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pinned: nextPinned }),
+        });
+      } catch {
+        // Best-effort
+      }
+      await refreshHistoryList();
+      return;
+    }
+
     try {
       const existing = await idbGetProject(id);
       if (!existing) return;
@@ -918,6 +877,22 @@ export default function AIAppBuilderPage() {
   async function handleDeleteHistoryProject(id: string, e: React.MouseEvent) {
     e.stopPropagation();
     setOpenMenuId(null);
+    if (supabaseModeRef.current) {
+      try {
+        await fetch(`/api/projects?id=${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        });
+      } catch {
+        // Still refresh list below
+      }
+      if (currentHistoryIdRef.current === id) {
+        currentHistoryIdRef.current = null;
+        setCurrentHistoryId(null);
+      }
+      await refreshHistoryList();
+      return;
+    }
+
     try {
       await idbDeleteProject(id);
     } catch {
@@ -943,60 +918,258 @@ export default function AIAppBuilderPage() {
     projectRef.current = project;
   }, [project]);
 
-  // Restore saved API key and project on initial load
+  // Initial load: check Supabase server config + restore saved API key & project
   useEffect(() => {
-    queueMicrotask(() => {
+    let active = true;
+
+    async function initialize() {
+      let localParsed: PersistedData | null = null;
       try {
         const storedKey = localStorage.getItem(STORAGE_KEY_API) || '';
-        if (storedKey) {
+        if (storedKey && active) {
           setSavedApiKey(storedKey);
           setApiKeyInput(storedKey);
         }
         const rawProject = localStorage.getItem(STORAGE_KEY_PROJECT);
         if (rawProject) {
-          const parsed = JSON.parse(rawProject) as PersistedData;
-          if (parsed && parsed.project) {
-            const restored = parsed.project;
-            // If page reloaded mid-build, recover cleanly into retryable error state
-            if (restored.status === 'building') {
-              let recoveredAction: FailedAction | null = restored.failedAction;
-              if (!recoveredAction) {
-                if (!restored.plan) {
-                  recoveredAction = {
-                    type: 'planner',
-                    prompt: restored.prompt,
-                    framework: restored.framework,
-                  };
-                } else {
-                  const firstPending = restored.stepStatuses.findIndex((s) => s !== 'done');
-                  recoveredAction = {
-                    type: 'buildStep',
-                    stepIndex: firstPending >= 0 ? firstPending : 0,
-                  };
-                }
-              }
-              restored.status = 'error';
-              restored.phaseText = 'Interrupted';
-              restored.errorMessage = 'Build was interrupted by a page refresh. Press Retry to continue.';
-              restored.failedAction = recoveredAction;
-            }
-            setProject(restored);
-            setCurrentHistoryId(parsed.historyId ?? null);
-            currentHistoryIdRef.current = parsed.historyId ?? null;
-            if (parsed.currentView === 'ide' && restored.prompt) {
-              setCurrentView('ide');
-              setActiveMobileTab(restored.files.length > 0 ? 'preview' : 'chat');
-            }
+          localParsed = JSON.parse(rawProject) as PersistedData;
+        }
+      } catch {
+        // Ignore malformed localStorage
+      }
+
+      let isSupabase = false;
+      let serverProjects: ProjectHistoryRecord[] = [];
+
+      try {
+        const res = await fetch('/api/projects', { cache: 'no-store' });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            supabaseConfigured?: boolean;
+            hasServerApiKey?: boolean;
+            projects?: ProjectHistoryRecord[];
+          };
+          if (active) {
+            const hasKey = Boolean(data.hasServerApiKey);
+            setHasServerApiKey(hasKey);
+            hasServerApiKeyRef.current = hasKey;
+          }
+          if (data.supabaseConfigured) {
+            isSupabase = true;
+            serverProjects = Array.isArray(data.projects) ? data.projects : [];
           }
         }
       } catch {
-        // Ignore malformed storage
-      } finally {
-        setHydrated(true);
-        refreshHistoryList();
+        // Offline / server unreachable: fall back to local storage + IndexedDB
       }
-    });
+
+      if (!active) return;
+
+      if (isSupabase) {
+        setSupabaseMode(true);
+        supabaseModeRef.current = true;
+        setHistoryRecords(serverProjects);
+
+        const targetId = localParsed?.historyId ?? null;
+        const matched = targetId ? serverProjects.find((p) => p.id === targetId) : undefined;
+        let restoredRecord = matched;
+
+        if (!restoredRecord && targetId) {
+          try {
+            const singleRes = await fetch(
+              `/api/projects?id=${encodeURIComponent(targetId)}`,
+              { cache: 'no-store' }
+            );
+            if (singleRes.ok) {
+              const singleData = (await singleRes.json()) as {
+                project?: ProjectHistoryRecord;
+              };
+              if (singleData.project) {
+                restoredRecord = singleData.project;
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        if (active && restoredRecord) {
+          setProject(restoredRecord.project);
+          setCurrentHistoryId(restoredRecord.id);
+          currentHistoryIdRef.current = restoredRecord.id;
+          if (localParsed?.currentView === 'ide' && restoredRecord.project.prompt) {
+            setCurrentView('ide');
+            setActiveMobileTab(restoredRecord.project.files.length > 0 ? 'preview' : 'chat');
+          }
+        } else if (active && localParsed?.project?.prompt && localParsed.currentView === 'ide') {
+          const restored = localParsed.project;
+          if (restored.status === 'building') {
+            restored.status = restored.plan ? 'ready' : 'error';
+            restored.phaseText = restored.plan ? 'Ready' : 'Interrupted';
+          }
+          setProject(restored);
+          setCurrentView('ide');
+          setActiveMobileTab(restored.files.length > 0 ? 'preview' : 'chat');
+        }
+      } else {
+        setSupabaseMode(false);
+        supabaseModeRef.current = false;
+
+        if (localParsed && localParsed.project) {
+          const restored = localParsed.project;
+          // If page reloaded mid-build in local fallback mode, recover cleanly into retryable error state
+          if (restored.status === 'building') {
+            let recoveredAction: FailedAction | null = restored.failedAction;
+            if (!recoveredAction) {
+              if (!restored.plan) {
+                recoveredAction = {
+                  type: 'planner',
+                  prompt: restored.prompt,
+                  framework: restored.framework,
+                };
+              } else {
+                const firstPending = restored.stepStatuses.findIndex((s) => s !== 'done');
+                recoveredAction = {
+                  type: 'buildStep',
+                  stepIndex: firstPending >= 0 ? firstPending : 0,
+                };
+              }
+            }
+            restored.status = 'error';
+            restored.phaseText = 'Interrupted';
+            restored.errorMessage =
+              'Build was interrupted by a page refresh. Press Retry to continue.';
+            restored.failedAction = recoveredAction;
+          }
+          setProject(restored);
+          setCurrentHistoryId(localParsed.historyId ?? null);
+          currentHistoryIdRef.current = localParsed.historyId ?? null;
+          if (localParsed.currentView === 'ide' && restored.prompt) {
+            setCurrentView('ide');
+            setActiveMobileTab(restored.files.length > 0 ? 'preview' : 'chat');
+          }
+        }
+
+        try {
+          const localAll = await idbGetAllProjects();
+          if (active) setHistoryRecords(localAll);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (active) {
+        setHydrated(true);
+      }
+    }
+
+    void initialize();
+
+    return () => {
+      active = false;
+    };
   }, []);
+
+  // Poll Supabase every 2 seconds while an active project is building
+  useEffect(() => {
+    if (!hydrated || !supabaseMode || currentView !== 'ide') return;
+    if (project.status !== 'building' || !currentHistoryId) return;
+
+    let cancelled = false;
+    let inFlight = false;
+
+    async function pollProject() {
+      if (cancelled || inFlight || !currentHistoryId) return;
+      inFlight = true;
+      try {
+        const res = await fetch(`/api/projects?id=${encodeURIComponent(currentHistoryId)}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { project?: ProjectHistoryRecord };
+        const serverRecord = data.project;
+        if (!serverRecord || cancelled) return;
+
+        const prev = projectRef.current;
+        const nextServer = serverRecord.project;
+
+        // Pulse any new or modified files
+        const prevMap = new Map(prev.files.map((f) => [f.path, f.content]));
+        const changedPaths: string[] = [];
+        for (const f of nextServer.files) {
+          if (prevMap.get(f.path) !== f.content) {
+            changedPaths.push(f.path);
+          }
+        }
+        if (changedPaths.length > 0) {
+          const now = new Date().getTime();
+          setFilePulseMap((prevPulse) => {
+            const nextPulse = { ...prevPulse };
+            for (const p of changedPaths) {
+              nextPulse[p] = now;
+            }
+            return nextPulse;
+          });
+        }
+
+        const keptActiveFile =
+          prev.activeFile && nextServer.files.some((f) => f.path === prev.activeFile)
+            ? prev.activeFile
+            : nextServer.activeFile;
+
+        setProject({
+          ...nextServer,
+          activeFile: keptActiveFile,
+        });
+
+        setHistoryRecords((prevList) => {
+          const idx = prevList.findIndex((item) => item.id === serverRecord.id);
+          if (idx === -1) return [serverRecord, ...prevList];
+          const copy = [...prevList];
+          copy[idx] = serverRecord;
+          return copy;
+        });
+
+        if (nextServer.status !== 'building') {
+          if (nextServer.status === 'ready' && nextServer.phaseText !== 'Paused') {
+            setActiveMobileTab('preview');
+          }
+          void refreshHistoryList();
+        }
+      } catch {
+        // Ignore transient network errors during polling
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    const timer = setInterval(() => {
+      void pollProject();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [hydrated, supabaseMode, currentView, project.status, currentHistoryId]);
+
+  // Keep Home "Your Projects" refreshed if any background build is active
+  const hasBuildingInHistory = historyRecords.some((r) => r.project.status === 'building');
+  useEffect(() => {
+    if (!hydrated || !supabaseMode || currentView !== 'home' || !hasBuildingInHistory) return;
+
+    let cancelled = false;
+    const timer = setInterval(() => {
+      if (!cancelled) {
+        void refreshHistoryList();
+      }
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [hydrated, supabaseMode, currentView, hasBuildingInHistory]);
 
   // Save project + current view on every change after hydration
   useEffect(() => {
@@ -1094,7 +1267,9 @@ export default function AIAppBuilderPage() {
   }
 
   function handleBackHome() {
-    cancelActiveBuild();
+    if (!supabaseModeRef.current) {
+      cancelActiveBuild();
+    }
     setOpenMenuId(null);
     setCurrentView('home');
     void refreshHistoryList();
@@ -1119,6 +1294,7 @@ export default function AIAppBuilderPage() {
     }
 
     let workingFiles = [...startingFiles];
+    const useServerProxy = hasServerApiKeyRef.current || Boolean(apiKey);
 
     try {
       for (let i = startIndex; i < initialPlan.steps.length; i++) {
@@ -1160,7 +1336,8 @@ export default function AIAppBuilderPage() {
             userContent,
             0.45,
             isBuilderResponseValid,
-            controller.signal
+            controller.signal,
+            useServerProxy
           );
         } catch (err) {
           if (isAbortError(err, controller.signal) || sessionIdRef.current !== sessionId) return;
@@ -1245,16 +1422,81 @@ export default function AIAppBuilderPage() {
   }
 
   async function startInitialBuild(idea: string, framework: Framework, existingMessages?: ChatMessage[]) {
+    const apiKey = savedApiKey || localStorage.getItem(STORAGE_KEY_API) || '';
+    const initialMessages: ChatMessage[] = existingMessages ?? [
+      { id: makeId(), role: 'user', text: idea },
+    ];
+
+    if (supabaseModeRef.current) {
+      cancelActiveBuild();
+      currentHistoryIdRef.current = null;
+      setCurrentHistoryId(null);
+
+      setProject({
+        prompt: idea,
+        framework,
+        title: 'Untitled App',
+        files: [],
+        plan: null,
+        stepStatuses: [],
+        messages: initialMessages,
+        status: 'building',
+        phaseText: 'Thinking',
+        errorMessage: null,
+        failedAction: null,
+        previewKey: 1,
+        activeFile: null,
+      });
+      setCenterMode('preview');
+      setCurrentView('ide');
+      setActiveMobileTab('chat');
+
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (apiKey) headers['x-openrouter-key'] = apiKey;
+
+        const res = await fetch('/api/build', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            type: 'initial',
+            prompt: idea,
+            framework,
+          }),
+        });
+        const data = (await res.json()) as {
+          projectId?: string;
+          project?: ProjectHistoryRecord;
+          error?: string;
+        };
+        if (!res.ok || !data.projectId) {
+          throw new Error(data.error || 'Failed to start background build.');
+        }
+
+        currentHistoryIdRef.current = data.projectId;
+        setCurrentHistoryId(data.projectId);
+        if (data.project) {
+          setProject(data.project.project);
+        }
+        void refreshHistoryList();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to start build.';
+        setProject((prev) => ({
+          ...prev,
+          status: 'error',
+          phaseText: 'Error',
+          errorMessage: msg,
+          failedAction: { type: 'planner', prompt: idea, framework },
+        }));
+      }
+      return;
+    }
+
+    // Local offline fallback (IndexedDB + /api/build proxy)
     cancelActiveBuild();
     const sessionId = sessionIdRef.current;
     const controller = new AbortController();
     abortControllerRef.current = controller;
-
-    const apiKey = savedApiKey || localStorage.getItem(STORAGE_KEY_API) || '';
-
-    const initialMessages: ChatMessage[] = existingMessages ?? [
-      { id: makeId(), role: 'user', text: idea },
-    ];
 
     currentHistoryIdRef.current = null;
     setCurrentHistoryId(null);
@@ -1300,7 +1542,8 @@ export default function AIAppBuilderPage() {
         plannerUserContent,
         0.7,
         isPlanValid,
-        controller.signal
+        controller.signal,
+        true
       );
 
       if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
@@ -1371,12 +1614,68 @@ export default function AIAppBuilderPage() {
     if (!snap.plan) return;
 
     const apiKey = savedApiKey || localStorage.getItem(STORAGE_KEY_API) || '';
-    if (!apiKey) {
+
+    if (supabaseModeRef.current && currentHistoryIdRef.current) {
+      const projectId = currentHistoryIdRef.current;
+      const updatedMessages = appendUserBubble
+        ? [...snap.messages, { id: makeId(), role: 'user' as const, text: userMessage }]
+        : snap.messages;
+
+      setProject((prev) => ({
+        ...prev,
+        messages: updatedMessages,
+        status: 'building',
+        phaseText: 'Thinking',
+        errorMessage: null,
+        failedAction: null,
+      }));
+
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (apiKey) headers['x-openrouter-key'] = apiKey;
+
+        const res = await fetch('/api/build', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            type: 'edit',
+            projectId,
+            prompt: userMessage,
+            framework: snap.framework,
+            appendUserBubble,
+          }),
+        });
+        const data = (await res.json()) as {
+          project?: ProjectHistoryRecord;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to start follow-up edit.');
+        }
+        if (data.project) {
+          setProject(data.project.project);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to apply requested change.';
+        setProject((prev) => ({
+          ...prev,
+          status: 'error',
+          phaseText: 'Error',
+          errorMessage: msg,
+          failedAction: { type: 'followup', userMessage },
+        }));
+      }
+      return;
+    }
+
+    // Local offline fallback
+    if (!apiKey && !hasServerApiKeyRef.current) {
       setProject((prev) => ({
         ...prev,
         status: 'error',
         phaseText: 'Error',
-        errorMessage: 'Your OpenRouter API key looks invalid. Check the key on the Home page.',
+        errorMessage:
+          'OpenRouter API key is not configured on the server. Add an optional key on the Home page.',
         failedAction: { type: 'followup', userMessage },
       }));
       return;
@@ -1442,7 +1741,8 @@ export default function AIAppBuilderPage() {
         instruction,
         0.45,
         isBuilderResponseValid,
-        controller.signal
+        controller.signal,
+        true
       );
 
       if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
@@ -1498,7 +1798,7 @@ export default function AIAppBuilderPage() {
     }
   }
 
-  function handleStopBuild() {
+  async function handleStopBuild() {
     cancelActiveBuild();
     const current = projectRef.current;
     const activeIndex = current.stepStatuses.findIndex((s) => s === 'active');
@@ -1513,9 +1813,10 @@ export default function AIAppBuilderPage() {
       ? `Build paused during "${activeTitle}". Type "continue" or tell me what to change next.`
       : 'Build paused. Type "continue" or tell me what to change next.';
 
+    const stoppedStatus = current.plan ? 'ready' : 'idle';
     const stoppedProject: ProjectState = {
       ...current,
-      status: current.plan ? 'ready' : 'idle',
+      status: stoppedStatus,
       phaseText: 'Paused',
       stepStatuses: nextStepStatuses,
       errorMessage: null,
@@ -1532,10 +1833,28 @@ export default function AIAppBuilderPage() {
 
     setProject(stoppedProject);
 
+    if (supabaseModeRef.current && currentHistoryIdRef.current) {
+      const id = currentHistoryIdRef.current;
+      try {
+        await fetch(`/api/projects?id=${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: stoppedStatus,
+            phase_text: 'Paused',
+            pauseMessage: current.plan ? stoppedText : undefined,
+          }),
+        });
+        void refreshHistoryList();
+      } catch {
+        // Best-effort server stop
+      }
+    } else if (current.plan) {
+      void saveProjectToHistory(stoppedProject, new Date().getTime());
+    }
+
     if (!current.plan) {
       setCurrentView('home');
-    } else {
-      void saveProjectToHistory(stoppedProject, new Date().getTime());
     }
   }
 
@@ -1545,6 +1864,50 @@ export default function AIAppBuilderPage() {
     if (!action) return;
 
     const apiKey = savedApiKey || localStorage.getItem(STORAGE_KEY_API) || '';
+
+    if (supabaseModeRef.current && currentHistoryIdRef.current) {
+      const projectId = currentHistoryIdRef.current;
+      setProject((prev) => ({
+        ...prev,
+        status: 'building',
+        phaseText: 'Thinking',
+        errorMessage: null,
+      }));
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (apiKey) headers['x-openrouter-key'] = apiKey;
+
+        const res = await fetch('/api/build', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            type: 'retry',
+            projectId,
+            prompt: snap.prompt,
+            framework: snap.framework,
+          }),
+        });
+        const data = (await res.json()) as {
+          project?: ProjectHistoryRecord;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to retry build.');
+        }
+        if (data.project) {
+          setProject(data.project.project);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to retry build.';
+        setProject((prev) => ({
+          ...prev,
+          status: 'error',
+          phaseText: 'Error',
+          errorMessage: msg,
+        }));
+      }
+      return;
+    }
 
     if (action.type === 'planner') {
       await startInitialBuild(action.prompt, action.framework, snap.messages);
@@ -1579,8 +1942,9 @@ export default function AIAppBuilderPage() {
     const idea = promptInput.trim();
     if (!idea) return;
 
-    if (!savedApiKey) {
-      setKeyErrorText('Add your OpenRouter API key first, then press Enter.');
+    if (!hasServerApiKey && !savedApiKey) {
+      setShowOptionalKeyRow(true);
+      setKeyErrorText('Server OPENROUTER_API_KEY is not set. Add an optional fallback key below.');
       setKeyShakeTick((t) => t + 1);
       keyInputRef.current?.focus();
       return;
@@ -1771,64 +2135,83 @@ export default function AIAppBuilderPage() {
               </div>
             </div>
 
-            {/* API Key row */}
+            {/* Optional Fallback API Key row (hidden by default when server key is active) */}
             <div
               className="animate-fadeUp w-full mt-4"
               style={{ animationDelay: '280ms' }}
             >
-              <div
-                key={keyShakeTick}
-                className={`w-full bg-[#121218]/90 backdrop-blur-sm border rounded-2xl px-4 py-2.5 flex items-center gap-3 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all ${
-                  keyErrorText
-                    ? 'border-[#F87171]/60 ring-2 ring-[#F87171]/15'
-                    : 'border-[#232330] focus-within:border-[#7C6CFF] focus-within:ring-2 focus-within:ring-[#7C6CFF]/20'
-                } ${keyShakeTick > 0 ? 'animate-shake' : ''}`}
-              >
-                <KeyIcon className="w-4 h-4 text-[#9C9CA8] shrink-0" />
-                <input
-                  ref={keyInputRef}
-                  type="password"
-                  value={apiKeyInput}
-                  onChange={(e) => {
-                    setApiKeyInput(e.target.value);
-                    if (keyErrorText) setKeyErrorText('');
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSaveKey();
-                    }
-                  }}
-                  placeholder="Paste your OpenRouter API key (saved only in your browser)"
-                  aria-label="OpenRouter API key"
-                  autoComplete="off"
-                  className="flex-1 min-w-0 bg-transparent text-sm text-[#F4F4F5] placeholder:text-[#6B6B78] focus:outline-none"
-                />
+              {hasServerApiKey && !showOptionalKeyRow && !savedApiKey ? (
+                <div className="flex items-center justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowOptionalKeyRow(true)}
+                    className="inline-flex items-center gap-1.5 text-xs text-[#6B6B78] hover:text-[#9C9CA8] transition-colors cursor-pointer"
+                  >
+                    <KeyIcon className="w-3.5 h-3.5" />
+                    Use custom OpenRouter API key (optional)
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div
+                    key={keyShakeTick}
+                    className={`w-full bg-[#121218]/90 backdrop-blur-sm border rounded-2xl px-4 py-2.5 flex items-center gap-3 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all ${
+                      keyErrorText
+                        ? 'border-[#F87171]/60 ring-2 ring-[#F87171]/15'
+                        : 'border-[#232330] focus-within:border-[#7C6CFF] focus-within:ring-2 focus-within:ring-[#7C6CFF]/20'
+                    } ${keyShakeTick > 0 ? 'animate-shake' : ''}`}
+                  >
+                    <KeyIcon className="w-4 h-4 text-[#9C9CA8] shrink-0" />
+                    <input
+                      ref={keyInputRef}
+                      type="password"
+                      value={apiKeyInput}
+                      onChange={(e) => {
+                        setApiKeyInput(e.target.value);
+                        if (keyErrorText) setKeyErrorText('');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveKey();
+                        }
+                      }}
+                      placeholder={
+                        hasServerApiKey
+                          ? 'Optional custom OpenRouter API key override'
+                          : 'Optional fallback OpenRouter API key'
+                      }
+                      aria-label="Optional OpenRouter API key"
+                      autoComplete="off"
+                      className="flex-1 min-w-0 bg-transparent text-sm text-[#F4F4F5] placeholder:text-[#6B6B78] focus:outline-none"
+                    />
 
-                {isKeySavedAndUnchanged && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#34D399] whitespace-nowrap shrink-0">
-                    <span className="w-2 h-2 rounded-full bg-[#34D399]" />
-                    Key saved
-                  </span>
-                )}
+                    {isKeySavedAndUnchanged && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#34D399] whitespace-nowrap shrink-0">
+                        <span className="w-2 h-2 rounded-full bg-[#34D399]" />
+                        Key saved
+                      </span>
+                    )}
 
-                <button
-                  type="button"
-                  onClick={handleSaveKey}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#F4F4F5] bg-[#1C1C26] hover:bg-[#262634] border border-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Save
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      onClick={handleSaveKey}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#F4F4F5] bg-[#1C1C26] hover:bg-[#262634] border border-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
 
-              {keyErrorText && (
-                <p className="mt-2 px-1 text-xs font-medium text-[#F87171]">
-                  {keyErrorText}
-                </p>
+                  {keyErrorText && (
+                    <p className="mt-2 px-1 text-xs font-medium text-[#F87171]">
+                      {keyErrorText}
+                    </p>
+                  )}
+                </>
               )}
             </div>
 
-            {/* Your Projects (IndexedDB History) */}
+            {/* Your Projects (Supabase DB / IndexedDB Fallback) */}
             <section
               className="animate-fadeUp w-full mt-10"
               style={{ animationDelay: '340ms' }}
@@ -1842,7 +2225,7 @@ export default function AIAppBuilderPage() {
                   </span>
                 </div>
                 <span className="text-[11px] text-[#6B6B78]">
-                  Saved locally in your browser
+                  {supabaseMode ? 'Synced with Supabase' : 'Saved locally in your browser'}
                 </span>
               </div>
 
@@ -1870,11 +2253,14 @@ export default function AIAppBuilderPage() {
                     const isMenuOpen = openMenuId === record.id;
                     const totalSteps = record.project.plan?.steps.length ?? 0;
                     const doneSteps = record.project.stepStatuses.filter((s) => s === 'done').length;
+                    const isRecordBuilding = record.project.status === 'building';
 
                     return (
                       <div
                         key={record.id}
-                        onClick={() => handleOpenHistoryProject(record)}
+                        onClick={() => {
+                          void handleOpenHistoryProject(record);
+                        }}
                         className={`relative w-full text-left p-3.5 rounded-2xl bg-[#15151D]/90 border transition flex items-start gap-3 cursor-pointer ${
                           isCurrent
                             ? 'border-[#7C6CFF]/45 ring-1 ring-[#7C6CFF]/20'
@@ -1907,6 +2293,12 @@ export default function AIAppBuilderPage() {
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[#9C9CA8] uppercase">
                               {record.framework}
                             </span>
+                            {isRecordBuilding && (
+                              <span className="inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded-full bg-[#FBBF24]/15 border border-[#FBBF24]/30 text-[#FBBF24] font-medium">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#FBBF24] animate-pulseDot" />
+                                Building
+                              </span>
+                            )}
                             {isCurrent && (
                               <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#7C6CFF]/25 border border-[#7C6CFF]/40 text-[#C4B5FD] font-medium">
                                 Current
