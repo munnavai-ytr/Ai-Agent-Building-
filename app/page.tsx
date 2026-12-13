@@ -745,8 +745,21 @@ export default function AIAppBuilderPage() {
             setHistoryRecords(data.projects);
             return;
           }
+        } else {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errData.error && errData.error.toLowerCase().includes('active_file')) {
+            console.warn('Supabase active_file schema warning:', errData.error);
+            setHistoryRecords([]);
+            return;
+          }
         }
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('active_file')) {
+          console.warn('Supabase active_file schema warning:', msg);
+          setHistoryRecords([]);
+          return;
+        }
         // Fall through to local IndexedDB if server fetch fails
       }
     }
@@ -958,8 +971,19 @@ export default function AIAppBuilderPage() {
             isSupabase = true;
             serverProjects = Array.isArray(data.projects) ? data.projects : [];
           }
+        } else {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errData.error && errData.error.toLowerCase().includes('active_file')) {
+            console.warn('Supabase active_file schema warning:', errData.error);
+            isSupabase = true;
+            serverProjects = [];
+          }
         }
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('active_file')) {
+          console.warn('Supabase active_file schema warning:', msg);
+        }
         // Offline / server unreachable: fall back to local storage + IndexedDB
       }
 
@@ -994,7 +1018,12 @@ export default function AIAppBuilderPage() {
         }
 
         if (active && restoredRecord) {
-          setProject(restoredRecord.project);
+          const safeActiveFile =
+            restoredRecord.project.activeFile ?? restoredRecord.project.files?.[0]?.path ?? null;
+          setProject({
+            ...restoredRecord.project,
+            activeFile: safeActiveFile,
+          });
           setCurrentHistoryId(restoredRecord.id);
           currentHistoryIdRef.current = restoredRecord.id;
           if (localParsed?.currentView === 'ide' && restoredRecord.project.prompt) {
@@ -1115,7 +1144,7 @@ export default function AIAppBuilderPage() {
         const keptActiveFile =
           prev.activeFile && nextServer.files.some((f) => f.path === prev.activeFile)
             ? prev.activeFile
-            : nextServer.activeFile;
+            : nextServer.files?.[0]?.path ?? null;
 
         setProject({
           ...nextServer,
@@ -1223,7 +1252,8 @@ export default function AIAppBuilderPage() {
 
   const activeFileObject = useMemo(() => {
     if (project.files.length === 0) return null;
-    return project.files.find((f) => f.path === project.activeFile) || project.files[0];
+    const targetPath = project.activeFile ?? project.files?.[0]?.path ?? null;
+    return project.files.find((f) => f.path === targetPath) || project.files[0];
   }, [project.files, project.activeFile]);
 
   const activeFileLines = useMemo(() => {

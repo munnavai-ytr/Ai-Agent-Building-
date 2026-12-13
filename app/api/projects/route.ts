@@ -55,6 +55,15 @@ export async function GET(req: NextRequest) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to fetch projects from Supabase.';
+    if (message.toLowerCase().includes('active_file')) {
+      console.warn('Supabase active_file schema mismatch in GET /api/projects:', message);
+      return NextResponse.json({
+        supabaseConfigured: true,
+        hasServerApiKey,
+        projects: [],
+        project: null,
+      });
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
@@ -129,10 +138,6 @@ export async function PATCH(req: NextRequest) {
     if (typeof body.pinned === 'boolean') {
       patch.pinned = body.pinned;
       patch.pinned_at = body.pinned ? nowIso : null;
-    }
-
-    if (typeof body.active_file === 'string' || body.active_file === null) {
-      patch.active_file = body.active_file;
     }
 
     if (typeof body.preview_key === 'number' && Number.isFinite(body.preview_key)) {

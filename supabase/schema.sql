@@ -14,7 +14,6 @@ create table if not exists public.projects (
   error_message text,
   failed_action jsonb,
   preview_key integer not null default 1,
-  active_file text,
   pinned boolean not null default false,
   pinned_at timestamptz,
   created_at timestamptz not null default now(),

@@ -24,7 +24,6 @@ export interface SupabaseProjectRow {
   error_message: string | null;
   failed_action: FailedAction | null;
   preview_key: number;
-  active_file: string | null;
   pinned: boolean;
   pinned_at: string | null;
   created_at: string;
@@ -314,7 +313,7 @@ function assembleProjectRecord(
     errorMessage: row.error_message ?? null,
     failedAction: row.failed_action ?? null,
     previewKey: typeof row.preview_key === 'number' && row.preview_key > 0 ? row.preview_key : 1,
-    activeFile: row.active_file ?? (files[0]?.path || null),
+    activeFile: files?.[0]?.path ?? null,
   };
 
   return {
@@ -331,38 +330,48 @@ function assembleProjectRecord(
 }
 
 export async function fetchProjectById(id: string): Promise<ProjectHistoryRecord | null> {
-  const encodedId = encodeURIComponent(id);
-  const [projects, steps, files, messages] = await Promise.all([
-    supabaseRequest<SupabaseProjectRow[]>(`projects?id=eq.${encodedId}&select=*`),
-    supabaseRequest<SupabaseStepRow[]>(
-      `project_steps?project_id=eq.${encodedId}&select=*&order=step_index.asc`
-    ),
-    supabaseRequest<SupabaseFileRow[]>(`project_files?project_id=eq.${encodedId}&select=*`),
-    supabaseRequest<SupabaseMessageRow[]>(
-      `project_messages?project_id=eq.${encodedId}&select=*&order=created_at.asc,id.asc`
-    ),
-  ]);
+  try {
+    const encodedId = encodeURIComponent(id);
+    const [projects, steps, files, messages] = await Promise.all([
+      supabaseRequest<SupabaseProjectRow[]>(`projects?id=eq.${encodedId}&select=*`),
+      supabaseRequest<SupabaseStepRow[]>(
+        `project_steps?project_id=eq.${encodedId}&select=*&order=step_index.asc`
+      ),
+      supabaseRequest<SupabaseFileRow[]>(`project_files?project_id=eq.${encodedId}&select=*`),
+      supabaseRequest<SupabaseMessageRow[]>(
+        `project_messages?project_id=eq.${encodedId}&select=*&order=created_at.asc,id.asc`
+      ),
+    ]);
 
-  if (!Array.isArray(projects) || projects.length === 0) {
-    return null;
+    if (!Array.isArray(projects) || projects.length === 0) {
+      return null;
+    }
+
+    return assembleProjectRecord(projects[0], steps || [], files || [], messages || []);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('active_file')) {
+      console.warn('Supabase active_file schema mismatch while fetching project:', msg);
+      return null;
+    }
+    throw err;
   }
-
-  return assembleProjectRecord(projects[0], steps || [], files || [], messages || []);
 }
 
 export async function fetchAllProjects(): Promise<ProjectHistoryRecord[]> {
-  const projects = await supabaseRequest<SupabaseProjectRow[]>(
-    'projects?select=*&order=pinned.desc,pinned_at.desc.nullslast,updated_at.desc'
-  );
-  if (!Array.isArray(projects) || projects.length === 0) {
-    return [];
-  }
+  try {
+    const projects = await supabaseRequest<SupabaseProjectRow[]>(
+      'projects?select=*&order=pinned.desc,pinned_at.desc.nullslast,updated_at.desc'
+    );
+    if (!Array.isArray(projects) || projects.length === 0) {
+      return [];
+    }
 
-  const [steps, files, messages] = await Promise.all([
-    supabaseRequest<SupabaseStepRow[]>('project_steps?select=*&order=step_index.asc'),
-    supabaseRequest<SupabaseFileRow[]>('project_files?select=*'),
-    supabaseRequest<SupabaseMessageRow[]>('project_messages?select=*&order=created_at.asc,id.asc'),
-  ]);
+    const [steps, files, messages] = await Promise.all([
+      supabaseRequest<SupabaseStepRow[]>('project_steps?select=*&order=step_index.asc'),
+      supabaseRequest<SupabaseFileRow[]>('project_files?select=*'),
+      supabaseRequest<SupabaseMessageRow[]>('project_messages?select=*&order=created_at.asc,id.asc'),
+    ]);
 
   const stepsByProject = new Map<string, SupabaseStepRow[]>();
   for (const s of steps || []) {
@@ -403,6 +412,14 @@ export async function fetchAllProjects(): Promise<ProjectHistoryRecord[]> {
     }
     return b.updatedAt - a.updatedAt;
   });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('active_file')) {
+      console.warn('Supabase active_file schema mismatch while fetching projects:', msg);
+      return [];
+    }
+    throw err;
+  }
 }
 
 export async function deleteProjectById(id: string): Promise<void> {

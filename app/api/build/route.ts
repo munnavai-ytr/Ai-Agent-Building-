@@ -217,7 +217,6 @@ async function runBuildStepsInBackground(options: {
   framework: Framework;
   startingFiles: GeneratedFile[];
   initialPreviewKey: number;
-  initialActiveFile: string | null;
   controller: AbortController;
 }): Promise<void> {
   const {
@@ -233,7 +232,6 @@ async function runBuildStepsInBackground(options: {
 
   let workingFiles = [...startingFiles];
   let previewKey = options.initialPreviewKey;
-  let activeFile = options.initialActiveFile;
 
   for (let i = startIndex; i < plan.steps.length; i++) {
     if (controller.signal.aborted) return;
@@ -321,13 +319,6 @@ async function runBuildStepsInBackground(options: {
     workingFiles = merged;
     previewKey += 1;
 
-    activeFile =
-      activeFile && workingFiles.some((f) => f.path === activeFile)
-        ? activeFile
-        : framework === 'react'
-          ? workingFiles.find((f) => f.path === 'src/App.jsx')?.path || workingFiles[0]?.path || null
-          : workingFiles[0]?.path || null;
-
     const nowIso = new Date().toISOString();
 
     await Promise.all([
@@ -360,7 +351,6 @@ async function runBuildStepsInBackground(options: {
       }),
       patchProjectRow(projectId, {
         preview_key: previewKey,
-        active_file: activeFile,
         updated_at: nowIso,
       }),
     ]);
@@ -471,7 +461,6 @@ async function runInitialBuildInBackground(options: {
       framework,
       startingFiles: [],
       initialPreviewKey: 1,
-      initialActiveFile: null,
       controller,
     });
   } catch (err) {
@@ -719,7 +708,6 @@ export async function POST(req: NextRequest) {
         error_message: null,
         failed_action: null,
         preview_key: 1,
-        active_file: null,
         pinned: false,
         pinned_at: null,
         created_at: nowIso,
@@ -823,7 +811,6 @@ export async function POST(req: NextRequest) {
         const startIndex = action.stepIndex;
         const startingFiles = existing.project.files;
         const initialPreviewKey = existing.project.previewKey;
-        const initialActiveFile = existing.project.activeFile;
 
         after(async () => {
           const controller = new AbortController();
@@ -838,7 +825,6 @@ export async function POST(req: NextRequest) {
               framework: existing.framework,
               startingFiles,
               initialPreviewKey,
-              initialActiveFile,
               controller,
             });
           } finally {
