@@ -63,6 +63,107 @@ interface ProjectState {
 interface PersistedData {
   currentView: ViewState;
   project: ProjectState;
+  historyId: string | null;
+}
+
+const HISTORY_DB_NAME = 'ai-app-builder-db';
+const HISTORY_DB_VERSION = 1;
+const HISTORY_STORE = 'projects';
+
+interface ProjectHistoryRecord {
+  id: string;
+  title: string;
+  framework: Framework;
+  prompt: string;
+  createdAt: number;
+  updatedAt: number;
+  project: ProjectState;
+}
+
+function openHistoryDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(HISTORY_DB_NAME, HISTORY_DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(HISTORY_STORE)) {
+        const store = db.createObjectStore(HISTORY_STORE, { keyPath: 'id' });
+        store.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function idbRequestToPromise<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function idbGetAllProjects(): Promise<ProjectHistoryRecord[]> {
+  const db = await openHistoryDb();
+  try {
+    const tx = db.transaction(HISTORY_STORE, 'readonly');
+    const all = (await idbRequestToPromise(
+      tx.objectStore(HISTORY_STORE).getAll() as IDBRequest<ProjectHistoryRecord[]>
+    )) as ProjectHistoryRecord[];
+    return (all || []).sort((a, b) => b.updatedAt - a.updatedAt);
+  } finally {
+    db.close();
+  }
+}
+
+async function idbGetProject(id: string): Promise<ProjectHistoryRecord | undefined> {
+  const db = await openHistoryDb();
+  try {
+    const tx = db.transaction(HISTORY_STORE, 'readonly');
+    return (await idbRequestToPromise(
+      tx.objectStore(HISTORY_STORE).get(id) as IDBRequest<ProjectHistoryRecord | undefined>
+    )) as ProjectHistoryRecord | undefined;
+  } finally {
+    db.close();
+  }
+}
+
+async function idbPutProject(record: ProjectHistoryRecord): Promise<void> {
+  const db = await openHistoryDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(HISTORY_STORE, 'readwrite');
+      tx.objectStore(HISTORY_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function idbDeleteProject(id: string): Promise<void> {
+  const db = await openHistoryDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(HISTORY_STORE, 'readwrite');
+      tx.objectStore(HISTORY_STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function normalizeProjectForHistory(p: ProjectState): ProjectState {
+  if (p.status === 'building') {
+    return {
+      ...p,
+      status: p.plan ? 'ready' : 'error',
+      phaseText: p.plan ? 'Ready' : 'Error',
+    };
+  }
+  return p;
 }
 
 const PLANNER_SYSTEM_PROMPT = `You are a senior product planner for a no-code app builder. The user will describe an app idea. Plan it completely yourself: what the app is, its sections, features, data and interactions, and visual style. Return ONLY valid JSON, no markdown, no explanation outside the JSON. Schema: { title: string, summary: string (1-2 lines), designStyle: string (short), features: array of 3-5 short strings, steps: array of exactly 4 to 5 objects { title: string, goal: string (what this step builds), files: array of file paths } }. Steps must be in logical build order: 1) layout/structure, 2) UI components and styling, 3) core functionality and interactivity, 4) data/polish/responsive, 5) final polish if needed. Keep steps simple enough that each step's code fits in one response.`;
@@ -71,7 +172,7 @@ const BUILDER_SYSTEM_PROMPT = `You are an expert front-end developer inside a no
 
 FRAMEWORK FILE RULES:
 - HTML mode: ALWAYS exactly one file, path "index.html", containing a complete standalone HTML document (DOCTYPE, head with style, body, inline script at the end). All CSS in a style tag, all JS in a script tag. No separate files, no CDN libraries except optional Google Fonts. Vanilla CSS + vanilla JS only.
-- React mode: ALWAYS exactly these three complete files on every step: "index.html" (simple document with a title and div id root), "src/App.jsx", "src/index.css". In App.jsx: write plain JSX with NO import or export statements; access hooks via destructuring like const { useState, useEffect, useRef, useMemo } = React; define function App() and any helper components in the same file, using normal JSX and React.createElement-free syntax (the preview compiles JSX in browser). In index.css: normal CSS classes only, NO Tailwind directives, NO @apply. No external libraries.`;
+- React mode: ALWAYS exactly these three complete files on every step: "index.html" (simple document with a title and div id root), "src/App.jsx", "src/index.css". In App.jsx: write plain JSX with NO import or export statements; access hooks via destructuring like const { useState, useEffect, useRef, useMemo } = React; define function App() and any helper components in the same file, using normal JSX and React.createElement-free syntax (the preview compiles JSX in browser). In index.css: normal CSS classes only, NO Tailwind directives, NO @apply. No external libraries. CRITICAL: Any import or export statement in App.jsx will crash the preview. Hooks come ONLY from the global React object via destructuring (const { useState } = React;). Before answering, double-check: zero import lines, zero export lines.`;
 
 function createEmptyProject(): ProjectState {
   return {
@@ -92,7 +193,7 @@ function createEmptyProject(): ProjectState {
 }
 
 function makeId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${new Date().getTime()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 /* ---------------- Inline SVG Icons ---------------- */
@@ -181,7 +282,59 @@ function KeyIcon({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
+function HistoryIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 12a9 9 0 1 0 2.6-6.4" />
+      <path d="M3 4v5h5" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+function TrashIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M6 6l1 14h10l1-14" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
+    </svg>
+  );
+}
+
+function XIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M18 6 6 18" />
+      <path d="M6 6l12 12" />
+    </svg>
+  );
+}
+
+function PlusIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
 /* ---------------- Helpers ---------------- */
+
+function formatRelativeTime(ts: number): string {
+  const diff = new Date().getTime() - ts;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
 
 class ApiRequestError extends Error {
   isApiError = true;
@@ -422,16 +575,56 @@ async function callAIJson<T>(
 
 function sanitizeReactJsx(rawCode: string): string {
   let code = rawCode;
-  // Strip accidental import statements from generated App.jsx
-  code = code.replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '');
-  code = code.replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, '');
-  // Convert accidental "export default function App" -> "function App"
+
+  // 0) Leading markdown fence on same line as first code: ```jsx import ...
+  code = code.replace(/^\s*```[a-zA-Z]*[ \t]*/, '');
+  // 1) Fence-only lines anywhere (opened/closed code fences)
+  code = code.replace(/^\s*```[a-zA-Z]*\s*$/gm, '');
+  // 2) If a block comment shares the import's line, push the import to its own line start
+  code = code.replace(/^([ \t]*\/\*[\s\S]*?\*\/[ \t]*)(?=import\s)/gm, '$1\n');
+
+  const importFrom = /(^|[;\n])(\s*import\s+[\s\S]*?\s*\bfrom\s*['"][^'"]+['"]\s*;?)/gm;
+  const importSideEffect = /(^|[;\n])(\s*import\s+['"][^'"]+['"]\s*;?)/gm;
+  const exportDefaultIdentifier = /(^|[;\n])(\s*export\s+default\s+[A-Za-z0-9_$]+\s*;?)/gm;
+
+  function untilStable(re: RegExp, replacement: string) {
+    let previous = '';
+    let guard = 0;
+    do {
+      previous = code;
+      code = code.replace(re, replacement);
+      guard += 1;
+    } while (code !== previous && guard < 6);
+  }
+
+  // 3) Remove import statements wherever they start (line start or after ';'),
+  //    including trailing comments and code later on the same line.
+  untilStable(importFrom, '$1');
+  untilStable(importSideEffect, '$1');
+
+  // 4) Keep the declaration when the model writes export default function/class App
   code = code.replace(/\bexport\s+default\s+function\s+/g, 'function ');
   code = code.replace(/\bexport\s+default\s+class\s+/g, 'class ');
-  code = code.replace(/^\s*export\s+default\s+[A-Za-z0-9_$]+\s*;?\s*$/gm, '');
+
+  // 5) Remove bare `export default App;` statements
+  untilStable(exportDefaultIdentifier, '$1');
+
+  // 6) Strip remaining export keywords on declarations
   code = code.replace(/\bexport\s+(?=const|let|var|function|class)\b/g, '');
-  // Prevent premature closing of script tag
+
+  // 7) Prevent premature closing of the preview script tag
   code = code.replace(/<\/script>/gi, '<\\/script>');
+
+  // 8) Last-resort sweep: drop any leftover whole line that is an import statement.
+  //    Dynamic import() expressions are kept.
+  code = code
+    .split('\n')
+    .filter((line) => {
+      if (/^\s*import\s*\(/.test(line)) return true;
+      return !/^\s*import\s+(?:[\s\S]*?\bfrom\s*['"]|['"])/.test(line);
+    })
+    .join('\n');
+
   return code;
 }
 
@@ -446,6 +639,37 @@ function buildReactPreviewHtml(files: GeneratedFile[], title: string): string {
   const fontLinks = (indexHtml.match(/<link[^>]+fonts\.googleapis\.com[^>]*>/gi) || []).join('\n  ');
   const safeCss = indexCss.replace(/<\/style>/gi, '<\\/style>');
   const safeJsx = sanitizeReactJsx(appJsx);
+
+  // If the AI used imported React hook names (e.g. useState) without the
+  // global destructure line, inject ONE guarded destructure for missing names.
+  const importedNames = new Set<string>();
+  const importRe = /^\s*import\s+([\s\S]*?)\s*\bfrom\s*['"]react['"]/gm;
+  let m: RegExpExecArray | null;
+  while ((m = importRe.exec(appJsx)) !== null) {
+    const clause = m[1];
+    const brace = clause.match(/\{([\s\S]*?)\}/);
+    if (brace) {
+      for (const part of brace[1].split(',')) {
+        const name = part.trim().split(/\s+as\s+/).pop()?.trim();
+        if (name && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) importedNames.add(name);
+      }
+    }
+  }
+  const declaredNames = new Set<string>();
+  const destructureRe = /(?:const|let|var)\s*\{([^}]+)\}\s*=\s*React\b/g;
+  let d: RegExpExecArray | null;
+  while ((d = destructureRe.exec(safeJsx)) !== null) {
+    for (const part of d[1].split(',')) {
+      const name = part.trim().split(':').pop()?.trim().split('=')[0].trim();
+      if (name) declaredNames.add(name);
+    }
+  }
+  const missingNames = [...importedNames].filter((n) => !declaredNames.has(n));
+  const safeJsxWithHooks =
+    missingNames.length > 0
+      ? `const { ${missingNames.join(', ')} } = React;\n${safeJsx}`
+      : safeJsx;
+
   const safeTitle = (title || 'Preview').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   return `<!DOCTYPE html>
@@ -477,7 +701,7 @@ function buildReactPreviewHtml(files: GeneratedFile[], title: string): string {
   </style>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
 </head>
 <body>
   <div id="__preview_error_bar"></div>
@@ -501,7 +725,7 @@ function buildReactPreviewHtml(files: GeneratedFile[], title: string): string {
     });
   </script>
   <script type="text/babel" data-presets="env,react">
-${safeJsx}
+${safeJsxWithHooks}
 
 ;(function() {
   try {
@@ -560,6 +784,103 @@ export default function AIAppBuilderPage() {
   const [iframeLoadedKey, setIframeLoadedKey] = useState<number>(0);
   const [filePulseMap, setFilePulseMap] = useState<Record<string, number>>({});
 
+  // History state & refs
+  const [historyRecords, setHistoryRecords] = useState<ProjectHistoryRecord[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [currentHistoryId, setCurrentHistoryId] = useState<string | null>(null);
+  const currentHistoryIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    currentHistoryIdRef.current = currentHistoryId;
+  }, [currentHistoryId]);
+
+  async function refreshHistoryList() {
+    try {
+      const all = await idbGetAllProjects();
+      setHistoryRecords(all);
+    } catch {
+      // IndexedDB unavailable: history panel simply shows the empty state.
+    }
+  }
+
+  async function saveProjectToHistory(snapshotInput: ProjectState, now: number): Promise<void> {
+    try {
+      if (typeof window === 'undefined' || !snapshotInput.prompt) return;
+      const snapshot = normalizeProjectForHistory(snapshotInput);
+      let id = currentHistoryIdRef.current;
+      let createdAt = now;
+      if (id) {
+        const existing = await idbGetProject(id);
+        if (existing) {
+          createdAt = existing.createdAt;
+        } else {
+          id = null;
+        }
+      }
+      if (!id) {
+        id = makeId();
+        createdAt = now;
+      }
+      const record: ProjectHistoryRecord = {
+        id,
+        title:
+          snapshot.title && snapshot.title !== 'Untitled App'
+            ? snapshot.title
+            : snapshot.prompt.slice(0, 48) || 'Untitled App',
+        framework: snapshot.framework,
+        prompt: snapshot.prompt,
+        createdAt,
+        updatedAt: now,
+        project: snapshot,
+      };
+      await idbPutProject(record);
+      currentHistoryIdRef.current = id;
+      setCurrentHistoryId(id);
+      await refreshHistoryList();
+    } catch {
+      // History is best-effort: never break the build because of storage errors.
+    }
+  }
+
+  async function handleOpenHistoryPanel() {
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    await refreshHistoryList();
+    setHistoryLoading(false);
+  }
+
+  function handleOpenHistoryProject(record: ProjectHistoryRecord) {
+    cancelActiveBuild();
+    const restored = normalizeProjectForHistory(record.project);
+    currentHistoryIdRef.current = record.id;
+    setCurrentHistoryId(record.id);
+    setProject({ ...restored, previewKey: restored.previewKey || 1 });
+    setCenterMode('preview');
+    setActiveMobileTab(restored.files.length > 0 ? 'preview' : 'chat');
+    setCurrentView('ide');
+    setHistoryOpen(false);
+  }
+
+  async function handleDeleteHistoryProject(id: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    try {
+      await idbDeleteProject(id);
+    } catch {
+      // still refresh the list below
+    }
+    if (currentHistoryIdRef.current === id) {
+      currentHistoryIdRef.current = null;
+      setCurrentHistoryId(null);
+    }
+    await refreshHistoryList();
+  }
+
+  function handleNewProjectFromHistory() {
+    setHistoryOpen(false);
+    setCurrentView('home');
+  }
+
   // Refs for cancellation & DOM control
   const homeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const followUpTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -611,6 +932,8 @@ export default function AIAppBuilderPage() {
               restored.failedAction = recoveredAction;
             }
             setProject(restored);
+            setCurrentHistoryId(parsed.historyId ?? null);
+            currentHistoryIdRef.current = parsed.historyId ?? null;
             if (parsed.currentView === 'ide' && restored.prompt) {
               setCurrentView('ide');
               setActiveMobileTab(restored.files.length > 0 ? 'preview' : 'chat');
@@ -621,6 +944,7 @@ export default function AIAppBuilderPage() {
         // Ignore malformed storage
       } finally {
         setHydrated(true);
+        refreshHistoryList();
       }
     });
   }, []);
@@ -632,12 +956,13 @@ export default function AIAppBuilderPage() {
       const payload: PersistedData = {
         currentView,
         project,
+        historyId: currentHistoryId,
       };
       localStorage.setItem(STORAGE_KEY_PROJECT, JSON.stringify(payload));
     } catch {
       // Ignore quota errors
     }
-  }, [hydrated, currentView, project]);
+  }, [hydrated, currentView, project, currentHistoryId]);
 
   // Auto-scroll chat panel when messages, plan, or status change
   useEffect(() => {
@@ -684,9 +1009,8 @@ export default function AIAppBuilderPage() {
     return activeFileObject.content.split('\n');
   }, [activeFileObject]);
 
-  function triggerFilePulse(paths: string[]) {
+  function triggerFilePulse(paths: string[], now: number) {
     if (paths.length === 0) return;
-    const now = Date.now();
     setFilePulseMap((prev) => {
       const next = { ...prev };
       for (const p of paths) {
@@ -799,53 +1123,57 @@ export default function AIAppBuilderPage() {
 
       const { merged, changedPaths } = mergeFiles(workingFiles, result.files, framework);
       workingFiles = merged;
-      triggerFilePulse(changedPaths);
+      triggerFilePulse(changedPaths, new Date().getTime());
 
-      setProject((prev) => {
-        const nextStatuses = [...prev.stepStatuses];
-        nextStatuses[i] = 'done';
-        const defaultActive =
-          prev.activeFile && workingFiles.some((f) => f.path === prev.activeFile)
-            ? prev.activeFile
-            : framework === 'react'
-              ? workingFiles.find((f) => f.path === 'src/App.jsx')?.path || workingFiles[0]?.path || null
-              : workingFiles[0]?.path || null;
+      const nextStatuses = [...projectRef.current.stepStatuses];
+      nextStatuses[i] = 'done';
+      const defaultActive =
+        projectRef.current.activeFile && workingFiles.some((f) => f.path === projectRef.current.activeFile)
+          ? projectRef.current.activeFile
+          : framework === 'react'
+            ? workingFiles.find((f) => f.path === 'src/App.jsx')?.path || workingFiles[0]?.path || null
+            : workingFiles[0]?.path || null;
 
-        return {
-          ...prev,
-          files: workingFiles,
-          activeFile: defaultActive,
-          stepStatuses: nextStatuses,
-          previewKey: prev.previewKey + 1,
-          messages: [
-            ...prev.messages,
-            {
-              id: makeId(),
-              role: 'ai',
-              text: result.explanation,
-            },
-          ],
-        };
-      });
+      const nextProject: ProjectState = {
+        ...projectRef.current,
+        files: workingFiles,
+        activeFile: defaultActive,
+        stepStatuses: nextStatuses,
+        previewKey: projectRef.current.previewKey + 1,
+        messages: [
+          ...projectRef.current.messages,
+          {
+            id: makeId(),
+            role: 'ai',
+            text: result.explanation,
+          },
+        ],
+      };
+
+      setProject(nextProject);
+      await saveProjectToHistory(nextProject, new Date().getTime());
     }
 
     if (sessionIdRef.current !== sessionId || signal.aborted) return;
 
-    setProject((prev) => ({
-      ...prev,
+    const finalReadyProject: ProjectState = {
+      ...projectRef.current,
       status: 'ready',
       phaseText: 'Ready',
       errorMessage: null,
       failedAction: null,
       messages: [
-        ...prev.messages,
+        ...projectRef.current.messages,
         {
           id: makeId(),
           role: 'ai',
           text: 'Your app is ready. Want any changes? Just tell me in the chat.',
         },
       ],
-    }));
+    };
+
+    setProject(finalReadyProject);
+    await saveProjectToHistory(finalReadyProject, new Date().getTime());
 
     setActiveMobileTab('preview');
   }
@@ -861,6 +1189,9 @@ export default function AIAppBuilderPage() {
     const initialMessages: ChatMessage[] = existingMessages ?? [
       { id: makeId(), role: 'user', text: idea },
     ];
+
+    currentHistoryIdRef.current = null;
+    setCurrentHistoryId(null);
 
     setProject({
       prompt: idea,
@@ -923,12 +1254,24 @@ export default function AIAppBuilderPage() {
         idx === 0 ? 'active' : 'pending'
       );
 
-      setProject((prev) => ({
-        ...prev,
+      const planSnapshot: ProjectState = {
+        prompt: idea,
+        framework,
         title: cleanPlan.title || 'Untitled App',
+        files: [],
         plan: cleanPlan,
         stepStatuses: initialStepStatuses,
-      }));
+        messages: initialMessages,
+        status: 'building',
+        phaseText: 'Creating your plan',
+        errorMessage: null,
+        failedAction: null,
+        previewKey: 1,
+        activeFile: null,
+      };
+
+      setProject(planSnapshot);
+      await saveProjectToHistory(planSnapshot, new Date().getTime());
 
       await runBuildSteps(
         sessionId,
@@ -1025,33 +1368,38 @@ export default function AIAppBuilderPage() {
       if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
 
       const { merged, changedPaths } = mergeFiles(snap.files, result.files, snap.framework);
-      triggerFilePulse(changedPaths);
+      triggerFilePulse(changedPaths, new Date().getTime());
 
-      setProject((prev) => ({
-        ...prev,
+      const nextProject: ProjectState = {
+        ...snap,
         files: merged,
         phaseText: 'Refreshing preview',
-        previewKey: prev.previewKey + 1,
+        previewKey: snap.previewKey + 1,
         messages: [
-          ...prev.messages,
+          ...snap.messages,
           {
             id: makeId(),
             role: 'ai',
             text: result.explanation,
           },
         ],
-      }));
+      };
+
+      setProject(nextProject);
+      await saveProjectToHistory(nextProject, new Date().getTime());
 
       await sleep(450, controller.signal);
       if (sessionIdRef.current !== sessionId) return;
 
-      setProject((prev) => ({
-        ...prev,
+      const readyProject: ProjectState = {
+        ...nextProject,
         status: 'ready',
         phaseText: 'Ready',
         errorMessage: null,
         failedAction: null,
-      }));
+      };
+      setProject(readyProject);
+      await saveProjectToHistory(readyProject, new Date().getTime());
       setActiveMobileTab('preview');
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -1146,6 +1494,109 @@ export default function AIAppBuilderPage() {
     }));
   }
 
+  const historyPanel = historyOpen && (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setHistoryOpen(false);
+      }}
+    >
+      <div
+        className="w-full sm:max-w-lg max-h-[85dvh] flex flex-col bg-[#121218] border border-[#232330] rounded-t-3xl sm:rounded-3xl shadow-[0_24px_64px_rgba(0,0,0,0.6)] overflow-hidden animate-fadeUp-fast"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <HistoryIcon className="w-4 h-4 text-[#7C6CFF]" />
+            <span className="font-semibold text-sm text-[#F4F4F5]">Project History</span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium tabular-nums bg-white/[0.06] border border-white/10 text-[#9C9CA8]">
+              {historyRecords.length}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleNewProjectFromHistory}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#7C6CFF] text-white shadow-sm hover:brightness-110 transition-all cursor-pointer"
+            >
+              <PlusIcon className="w-3.5 h-3.5" />
+              New
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(false)}
+              aria-label="Close history"
+              className="p-1 rounded-lg text-[#9C9CA8] hover:text-[#F4F4F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              <XIcon className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          {historyLoading ? (
+            <div className="text-center py-10 text-xs text-[#9C9CA8] animate-pulse">
+              Loading history...
+            </div>
+          ) : historyRecords.length === 0 ? (
+            <div className="text-center py-10 px-4 space-y-2">
+              <div className="w-10 h-10 rounded-2xl bg-[#15151D] border border-white/10 flex items-center justify-center mx-auto text-[#9C9CA8]">
+                <HistoryIcon className="w-5 h-5" />
+              </div>
+              <p className="text-sm font-medium text-[#F4F4F5]">No saved projects yet</p>
+              <p className="text-xs text-[#9C9CA8]">Build an app and it will appear here automatically.</p>
+            </div>
+          ) : (
+            historyRecords.map((record) => {
+              const isCurrent = record.id === currentHistoryId;
+              return (
+                <div
+                  key={record.id}
+                  onClick={() => handleOpenHistoryProject(record)}
+                  className={`w-full text-left p-3 rounded-2xl bg-[#15151D] border transition flex items-start gap-3 cursor-pointer ${
+                    isCurrent
+                      ? 'border-[#7C6CFF]/40 ring-1 ring-[#7C6CFF]/20'
+                      : 'border-[#232330] hover:border-[#7C6CFF]/40'
+                  }`}
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="truncate text-sm font-medium text-[#F4F4F5]">
+                        {record.title}
+                      </span>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[#9C9CA8] uppercase">
+                        {record.framework}
+                      </span>
+                      {isCurrent && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#7C6CFF]/25 border border-[#7C6CFF]/40 text-[#C4B5FD] font-medium">
+                          Current
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-[#9C9CA8] line-clamp-1">
+                      {record.prompt}
+                    </p>
+                    <p className="mt-1.5 text-[11px] text-[#6B6B78]">
+                      {formatRelativeTime(record.updatedAt)} · {record.project.files.length} files
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => handleDeleteHistoryProject(record.id, e)}
+                    aria-label="Delete project"
+                    className="p-2 rounded-lg text-[#9C9CA8] hover:text-[#F87171] hover:bg-[#F87171]/10 transition-colors shrink-0 cursor-pointer"
+                  >
+                    <TrashIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
   if (!hydrated) {
     return <div className="min-h-screen bg-[#0A0A0F]" />;
   }
@@ -1189,9 +1640,20 @@ export default function AIAppBuilderPage() {
             </span>
           </div>
 
-          <span className="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[#15151D]/90 border border-white/10 text-[#9C9CA8] whitespace-nowrap shadow-sm">
-            Muse Ember 1.1 · OpenRouter
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleOpenHistoryPanel}
+              aria-label="Project history"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#15151D]/90 border border-white/10 text-[#9C9CA8] hover:text-[#F4F4F5] hover:border-[#7C6CFF]/40 transition-colors cursor-pointer"
+            >
+              <HistoryIcon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">History</span>
+            </button>
+            <span className="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[#15151D]/90 border border-white/10 text-[#9C9CA8] whitespace-nowrap shadow-sm">
+              Muse Ember 1.1 · OpenRouter
+            </span>
+          </div>
         </header>
 
         {/* Center content */}
@@ -1359,6 +1821,7 @@ export default function AIAppBuilderPage() {
         <footer className="relative z-10 py-5 text-center text-xs text-[#6B6B78]">
           Powered by OpenRouter · Meta Muse Ember 1.1 (free)
         </footer>
+        {historyPanel}
       </div>
     );
   }
@@ -1394,25 +1857,37 @@ export default function AIAppBuilderPage() {
         </div>
 
         {/* Status Pill */}
-        <div className="shrink-0">
-          {project.status === 'building' && (
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-[#FBBF24]/10 border border-[#FBBF24]/25 text-[#FBBF24] whitespace-nowrap">
-              <span className="w-2 h-2 rounded-full bg-[#FBBF24] animate-pulseDot" />
-              Building...
-            </span>
-          )}
-          {project.status === 'ready' && (
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-[#34D399]/10 border border-[#34D399]/25 text-[#34D399] whitespace-nowrap">
-              <span className="w-2 h-2 rounded-full bg-[#34D399]" />
-              Ready
-            </span>
-          )}
-          {project.status === 'error' && (
-            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-[#F87171]/10 border border-[#F87171]/25 text-[#F87171] whitespace-nowrap">
-              <span className="w-2 h-2 rounded-full bg-[#F87171]" />
-              Error
-            </span>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleOpenHistoryPanel}
+            disabled={isWorking}
+            title="Project history"
+            aria-label="Project history"
+            className="p-2 rounded-lg border border-white/10 bg-[#15151D] text-[#9C9CA8] hover:text-[#F4F4F5] hover:border-[#7C6CFF]/40 transition-colors disabled:opacity-40 cursor-pointer"
+          >
+            <HistoryIcon className="w-4 h-4" />
+          </button>
+          <div>
+            {project.status === 'building' && (
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-[#FBBF24]/10 border border-[#FBBF24]/25 text-[#FBBF24] whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-[#FBBF24] animate-pulseDot" />
+                Building...
+              </span>
+            )}
+            {project.status === 'ready' && (
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-[#34D399]/10 border border-[#34D399]/25 text-[#34D399] whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-[#34D399]" />
+                Ready
+              </span>
+            )}
+            {project.status === 'error' && (
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-[#F87171]/10 border border-[#F87171]/25 text-[#F87171] whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-[#F87171]" />
+                Error
+              </span>
+            )}
+          </div>
         </div>
       </header>
 
@@ -1845,6 +2320,7 @@ export default function AIAppBuilderPage() {
           </div>
         </aside>
       </div>
+      {historyPanel}
     </div>
   );
 }
