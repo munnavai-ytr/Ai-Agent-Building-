@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'crypto';
 import {
   AppPlan,
   BuildStatus,
@@ -16,14 +17,14 @@ export interface SupabaseProjectRow {
   title: string;
   framework: Framework;
   prompt: string;
-  summary: string | null;
-  design_style: string | null;
-  features: string[] | null;
+  summary?: string | null;
+  design_style?: string | null;
+  features?: string[] | null;
   status: BuildStatus;
   phase_text: string;
   error_message: string | null;
-  failed_action: FailedAction | null;
-  preview_key: number;
+  failed_action?: FailedAction | null;
+  preview_key?: number;
   pinned: boolean;
   pinned_at: string | null;
   created_at: string;
@@ -36,7 +37,7 @@ export interface SupabaseStepRow {
   step_index: number;
   title: string;
   goal: string;
-  files: string[];
+  files?: string[];
   status: StepStatus;
 }
 
@@ -130,32 +131,115 @@ async function supabaseRequest<T>(
   return JSON.parse(text) as T;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function toDeterministicUuid(seed: string): string {
+  const hex = createHash('sha256').update(seed).digest('hex').slice(0, 32).split('');
+  hex[12] = '4';
+  hex[16] = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  const s = hex.join('');
+  return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20, 32)}`;
+}
+
+function ensureUuid(value: string): string {
+  return UUID_RE.test(value) ? value : toDeterministicUuid(value);
+}
+
 export function makeFileRowId(projectId: string, path: string): string {
-  return `${projectId}__file_${encodeURIComponent(path)}`;
+  return toDeterministicUuid(`${projectId}__file_${path}`);
 }
 
 export function makeStepRowId(projectId: string, stepIndex: number): string {
-  return `${projectId}__step_${stepIndex}`;
+  return toDeterministicUuid(`${projectId}__step_${stepIndex}`);
+}
+
+// Cache columns rejected by PostgREST PGRST204 per table so writes automatically adapt to the live Supabase schema
+const unsupportedColumnsByTable = new Map<string, Set<string>>();
+
+function stripUnsupportedColumns(
+  table: string,
+  payload: Record<string, unknown> | Array<Record<string, unknown>>
+): Record<string, unknown> | Array<Record<string, unknown>> {
+  const unsupported = unsupportedColumnsByTable.get(table);
+  if (!unsupported || unsupported.size === 0) return payload;
+  const cleanRow = (row: Record<string, unknown>) => {
+    const copy: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(row)) {
+      if (!unsupported.has(k)) {
+        copy[k] = v;
+      }
+    }
+    return copy;
+  };
+  return Array.isArray(payload) ? payload.map(cleanRow) : cleanRow(payload);
+}
+
+function extractMissingColumnFromError(err: unknown): string | null {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (!msg.includes('PGRST204') && !/could not find the ['"].+?['"] column/i.test(msg)) {
+    return null;
+  }
+  const match = msg.match(/Could not find the ['"]([a-zA-Z0-9_]+)['"] column/i);
+  return match?.[1] ?? null;
+}
+
+async function supabaseWriteWithColumnFallback(
+  table: string,
+  path: string,
+  method: 'POST' | 'PATCH',
+  payload: Record<string, unknown> | Array<Record<string, unknown>>,
+  extraHeaders: Record<string, string>
+): Promise<void> {
+  let currentPayload = stripUnsupportedColumns(table, payload);
+  for (let attempt = 0; attempt < 15; attempt++) {
+    if (!Array.isArray(currentPayload) && Object.keys(currentPayload).length === 0) {
+      return;
+    }
+    try {
+      await supabaseRequest<unknown>(
+        path,
+        {
+          method,
+          body: JSON.stringify(currentPayload),
+        },
+        extraHeaders
+      );
+      return;
+    } catch (err) {
+      const missingCol = extractMissingColumnFromError(err);
+      if (!missingCol) {
+        throw err;
+      }
+      let set = unsupportedColumnsByTable.get(table);
+      if (!set) {
+        set = new Set<string>();
+        unsupportedColumnsByTable.set(table, set);
+      }
+      if (set.has(missingCol)) {
+        throw err;
+      }
+      set.add(missingCol);
+      currentPayload = stripUnsupportedColumns(table, currentPayload);
+    }
+  }
 }
 
 export async function upsertProjectRow(row: Partial<SupabaseProjectRow> & { id: string }): Promise<void> {
-  await supabaseRequest<unknown>(
+  await supabaseWriteWithColumnFallback(
+    'projects',
     'projects?on_conflict=id',
-    {
-      method: 'POST',
-      body: JSON.stringify(row),
-    },
+    'POST',
+    row as Record<string, unknown>,
     { Prefer: 'resolution=merge-duplicates,return=minimal' }
   );
 }
 
 export async function patchProjectRow(id: string, patch: Partial<SupabaseProjectRow>): Promise<void> {
-  await supabaseRequest<unknown>(
+  await supabaseWriteWithColumnFallback(
+    'projects',
     `projects?id=eq.${encodeURIComponent(id)}`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    },
+    'PATCH',
+    patch as Record<string, unknown>,
     { Prefer: 'return=minimal' }
   );
 }
@@ -174,12 +258,11 @@ export async function deleteProjectFiles(projectId: string): Promise<void> {
 
 export async function upsertProjectSteps(rows: SupabaseStepRow[]): Promise<void> {
   if (rows.length === 0) return;
-  await supabaseRequest<unknown>(
+  await supabaseWriteWithColumnFallback(
+    'project_steps',
     'project_steps?on_conflict=id',
-    {
-      method: 'POST',
-      body: JSON.stringify(rows),
-    },
+    'POST',
+    rows as unknown as Array<Record<string, unknown>>,
     { Prefer: 'resolution=merge-duplicates,return=minimal' }
   );
 }
@@ -197,23 +280,25 @@ export async function patchActiveStepsToPending(projectId: string): Promise<void
 
 export async function upsertProjectFiles(rows: SupabaseFileRow[]): Promise<void> {
   if (rows.length === 0) return;
-  await supabaseRequest<unknown>(
+  await supabaseWriteWithColumnFallback(
+    'project_files',
     'project_files?on_conflict=id',
-    {
-      method: 'POST',
-      body: JSON.stringify(rows),
-    },
+    'POST',
+    rows as unknown as Array<Record<string, unknown>>,
     { Prefer: 'resolution=merge-duplicates,return=minimal' }
   );
 }
 
 export async function insertProjectMessage(row: SupabaseMessageRow): Promise<void> {
-  await supabaseRequest<unknown>(
+  const normalizedRow: SupabaseMessageRow = {
+    ...row,
+    id: ensureUuid(row.id || randomUUID()),
+  };
+  await supabaseWriteWithColumnFallback(
+    'project_messages',
     'project_messages?on_conflict=id',
-    {
-      method: 'POST',
-      body: JSON.stringify(row),
-    },
+    'POST',
+    normalizedRow as unknown as Record<string, unknown>,
     { Prefer: 'resolution=merge-duplicates,return=minimal' }
   );
 }
@@ -300,6 +385,28 @@ function assembleProjectRecord(
   const updatedAt = parseTimestamp(row.updated_at, createdAt);
   const pinnedAt = row.pinned_at ? parseTimestamp(row.pinned_at, updatedAt) : undefined;
 
+  let failedAction: FailedAction | null = row.failed_action ?? null;
+  if (!failedAction && row.status === 'error') {
+    if (sortedSteps.length === 0) {
+      failedAction = { type: 'planner', prompt: row.prompt || '', framework };
+    } else {
+      const errIdx = sortedSteps.findIndex((s) => s.status === 'error');
+      if (errIdx >= 0) {
+        failedAction = { type: 'buildStep', stepIndex: errIdx };
+      } else {
+        const pendingIdx = sortedSteps.findIndex((s) => s.status !== 'done');
+        if (pendingIdx >= 0) {
+          failedAction = { type: 'buildStep', stepIndex: pendingIdx };
+        } else {
+          const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+          if (lastUserMsg) {
+            failedAction = { type: 'followup', userMessage: lastUserMsg.text };
+          }
+        }
+      }
+    }
+  }
+
   const project: ProjectState = {
     prompt: row.prompt || '',
     framework,
@@ -311,7 +418,7 @@ function assembleProjectRecord(
     status: row.status || 'idle',
     phaseText: row.phase_text || '',
     errorMessage: row.error_message ?? null,
-    failedAction: row.failed_action ?? null,
+    failedAction,
     previewKey: typeof row.preview_key === 'number' && row.preview_key > 0 ? row.preview_key : 1,
     activeFile: files?.[0]?.path ?? null,
   };

@@ -1146,8 +1146,14 @@ export default function AIAppBuilderPage() {
             ? prev.activeFile
             : nextServer.files?.[0]?.path ?? null;
 
+        const nextPreviewKey =
+          changedPaths.length > 0
+            ? prev.previewKey + 1
+            : Math.max(prev.previewKey, nextServer.previewKey || 1);
+
         setProject({
           ...nextServer,
+          previewKey: nextPreviewKey,
           activeFile: keptActiveFile,
         });
 
