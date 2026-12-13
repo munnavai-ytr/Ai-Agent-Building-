@@ -112,6 +112,55 @@
   }
 }
 
+@keyframes typingDot {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes progressSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes glowPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes statusFade {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmerText {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
 .animate-fadeUp {
   animation: fadeUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -155,6 +204,46 @@
   animation: checkPop 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.animate-progressSlide {
+  animation: progressSlide 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-glowPulse {
+  animation: glowPulse 2s ease-in-out infinite;
+}
+
+.animate-statusFade {
+  animation: statusFade 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.text-shimmer {
+  background: linear-gradient(
+    90deg,
+    #c4b5fd 0%,
+    #ffffff 45%,
+    #9d7bff 65%,
+    #c4b5fd 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmerText 2.2s linear infinite;
+}
+
+.typing-dot-1 {
+  animation: typingDot 1.2s infinite ease-in-out;
+  animation-delay: 0ms;
+}
+.typing-dot-2 {
+  animation: typingDot 1.2s infinite ease-in-out;
+  animation-delay: 150ms;
+}
+.typing-dot-3 {
+  animation: typingDot 1.2s infinite ease-in-out;
+  animation-delay: 300ms;
+}
+
 .bounce-dot-1 {
   animation: bounceDot 1.2s infinite ease-in-out;
   animation-delay: 0ms;
@@ -190,7 +279,21 @@
   .animate-fadeIn,
   .animate-shake,
   .animate-filePulse,
-  .animate-checkPop {
+  .animate-checkPop,
+  .animate-progressSlide,
+  .animate-glowPulse,
+  .animate-statusFade,
+  .text-shimmer,
+  .typing-dot-1,
+  .typing-dot-2,
+  .typing-dot-3,
+  .bounce-dot-1,
+  .bounce-dot-2,
+  .bounce-dot-3 {
     animation: none !important;
+  }
+  .text-shimmer {
+    background: none;
+    color: #e4e4e7;
   }
 }

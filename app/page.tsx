@@ -1157,20 +1157,31 @@ export default function AIAppBuilderPage() {
 
     return (
       <div className="min-h-screen bg-[#0A0A0F] text-[#F4F4F5] flex flex-col relative overflow-x-hidden">
-        {/* Soft violet radial glow at top center */}
+        {/* Subtle grid texture + soft violet radial glow at top center */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[520px]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[560px]"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px)',
+            backgroundSize: '48px 48px',
+            maskImage: 'radial-gradient(ellipse 70% 65% at 50% 0%, #000 10%, transparent 78%)',
+            WebkitMaskImage: 'radial-gradient(ellipse 70% 65% at 50% 0%, #000 10%, transparent 78%)',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[540px]"
           style={{
             background:
-              'radial-gradient(ellipse 65% 55% at 50% 0%, rgba(124, 108, 255, 0.16) 0%, rgba(157, 123, 255, 0.05) 45%, transparent 75%)',
+              'radial-gradient(ellipse 65% 55% at 50% 0%, rgba(124, 108, 255, 0.18) 0%, rgba(157, 123, 255, 0.06) 45%, transparent 75%)',
           }}
         />
 
         {/* Top bar (64px) */}
-        <header className="relative z-10 h-16 border-b border-white/10 px-4 sm:px-6 flex items-center justify-between">
+        <header className="relative z-10 h-16 border-b border-white/10 bg-[#0A0A0F]/80 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] flex items-center justify-center shadow-[0_4px_16px_rgba(124,108,255,0.35)]">
+            <div className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] flex items-center justify-center shadow-[0_4px_18px_rgba(124,108,255,0.4)]">
               <SparklesIcon className="w-4 h-4 text-white" />
             </div>
             <span className="text-[16px] font-bold tracking-tight text-[#F4F4F5] whitespace-nowrap">
@@ -1178,7 +1189,7 @@ export default function AIAppBuilderPage() {
             </span>
           </div>
 
-          <span className="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[#15151D] border border-white/10 text-[#9C9CA8] whitespace-nowrap">
+          <span className="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[#15151D]/90 border border-white/10 text-[#9C9CA8] whitespace-nowrap shadow-sm">
             Muse Ember 1.1 · OpenRouter
           </span>
         </header>
@@ -1187,7 +1198,7 @@ export default function AIAppBuilderPage() {
         <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 pt-12 sm:pt-16 pb-10">
           <div className="w-full max-w-[768px] mx-auto flex flex-col items-center">
             <div
-              className="animate-fadeUp mb-5 inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[#15151D] border border-white/10 text-[#C4B5FD]"
+              className="animate-fadeUp mb-5 inline-flex items-center px-3.5 py-1 rounded-full text-xs font-medium bg-[#15151D]/90 border border-[#7C6CFF]/25 text-[#C4B5FD] shadow-[0_2px_12px_rgba(124,108,255,0.12)]"
               style={{ animationDelay: '0ms' }}
             >
               No-Code · Prompt to App
@@ -1197,7 +1208,10 @@ export default function AIAppBuilderPage() {
               className="animate-fadeUp text-center text-[36px] sm:text-[46px] font-bold tracking-tight leading-[1.1] text-[#F4F4F5] text-balance"
               style={{ animationDelay: '70ms' }}
             >
-              What app do you want to build?
+              What app do you want to{' '}
+              <span className="bg-gradient-to-r from-[#7C6CFF] via-[#9D7BFF] to-[#C4B5FD] bg-clip-text text-transparent">
+                build?
+              </span>
             </h1>
 
             <p
@@ -1209,9 +1223,13 @@ export default function AIAppBuilderPage() {
 
             {/* THE CHAT BOX */}
             <div
-              className="animate-fadeUp w-full mt-8 bg-[#15151D] border border-[#232330] rounded-[24px] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.55)] transition-all duration-200 focus-within:border-[#7C6CFF] focus-within:ring-2 focus-within:ring-[#7C6CFF]/20"
+              className="animate-fadeUp relative overflow-hidden w-full mt-8 bg-[#15151D]/95 backdrop-blur-md border border-[#232330] rounded-[24px] p-5 sm:p-6 shadow-[0_28px_80px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.02)] transition-all duration-200 focus-within:border-[#7C6CFF] focus-within:ring-2 focus-within:ring-[#7C6CFF]/25"
               style={{ animationDelay: '210ms' }}
             >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#7C6CFF]/55 to-transparent"
+              />
               <textarea
                 ref={homeTextareaRef}
                 rows={3}
@@ -1223,21 +1241,21 @@ export default function AIAppBuilderPage() {
                 className="w-full bg-transparent text-[#F4F4F5] placeholder:text-[#6B6B78] text-[15px] leading-relaxed resize-none focus:outline-none max-h-[160px]"
               />
 
-              <div className="mt-4 pt-3 border-t border-white/[0.07] flex items-center justify-between gap-3">
+              <div className="mt-4 pt-3.5 border-t border-white/[0.08] flex items-center justify-between gap-3">
                 {/* Framework selector */}
                 <div className="flex items-center gap-2.5">
                   <span className="text-xs font-medium text-[#9C9CA8]">Framework</span>
                   <div
                     role="group"
                     aria-label="Framework selector"
-                    className="inline-flex items-center p-1 rounded-full bg-[#0D0D13] border border-[#232330]"
+                    className="inline-flex items-center p-1 rounded-full bg-[#0C0C12] border border-[#232330]"
                   >
                     <button
                       type="button"
                       onClick={() => setSelectedFramework('html')}
-                      className={`px-3.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                      className={`px-3.5 py-1 rounded-full text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
                         selectedFramework === 'html'
-                          ? 'bg-[#7C6CFF] text-white shadow-sm'
+                          ? 'bg-[#7C6CFF] text-white shadow-[0_2px_10px_rgba(124,108,255,0.35)]'
                           : 'text-[#9C9CA8] hover:text-[#F4F4F5]'
                       }`}
                     >
@@ -1246,9 +1264,9 @@ export default function AIAppBuilderPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedFramework('react')}
-                      className={`px-3.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                      className={`px-3.5 py-1 rounded-full text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
                         selectedFramework === 'react'
-                          ? 'bg-[#7C6CFF] text-white shadow-sm'
+                          ? 'bg-[#7C6CFF] text-white shadow-[0_2px_10px_rgba(124,108,255,0.35)]'
                           : 'text-[#9C9CA8] hover:text-[#F4F4F5]'
                       }`}
                     >
@@ -1270,7 +1288,7 @@ export default function AIAppBuilderPage() {
                     className={`w-10 h-10 rounded-full flex items-center justify-center transition-all shrink-0 ${
                       isSendDisabled
                         ? 'bg-[#232330] text-[#6B6B78] cursor-not-allowed'
-                        : 'bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] text-white shadow-[0_4px_20px_rgba(124,108,255,0.4)] hover:brightness-110 active:scale-95 cursor-pointer'
+                        : 'bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] text-white shadow-[0_6px_22px_rgba(124,108,255,0.45)] hover:brightness-110 active:scale-95 cursor-pointer'
                     }`}
                   >
                     <ArrowUpIcon className="w-4 h-4" />
@@ -1286,10 +1304,10 @@ export default function AIAppBuilderPage() {
             >
               <div
                 key={keyShakeTick}
-                className={`w-full bg-[#121218] border rounded-2xl px-4 py-2.5 flex items-center gap-3 transition-colors ${
+                className={`w-full bg-[#121218]/90 backdrop-blur-sm border rounded-2xl px-4 py-2.5 flex items-center gap-3 shadow-[0_10px_30px_rgba(0,0,0,0.35)] transition-all ${
                   keyErrorText
-                    ? 'border-[#F87171]/60'
-                    : 'border-[#232330] focus-within:border-[#7C6CFF]/60'
+                    ? 'border-[#F87171]/60 ring-2 ring-[#F87171]/15'
+                    : 'border-[#232330] focus-within:border-[#7C6CFF] focus-within:ring-2 focus-within:ring-[#7C6CFF]/20'
                 } ${keyShakeTick > 0 ? 'animate-shake' : ''}`}
               >
                 <KeyIcon className="w-4 h-4 text-[#9C9CA8] shrink-0" />
@@ -1323,7 +1341,7 @@ export default function AIAppBuilderPage() {
                 <button
                   type="button"
                   onClick={handleSaveKey}
-                  className="px-3 py-1 rounded-lg text-xs font-medium text-[#F4F4F5] bg-[#1C1C26] hover:bg-[#262634] border border-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#F4F4F5] bg-[#1C1C26] hover:bg-[#262634] border border-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Save
                 </button>
@@ -1352,8 +1370,8 @@ export default function AIAppBuilderPage() {
   return (
     <div className="h-dvh bg-[#0A0A0F] text-[#F4F4F5] flex flex-col overflow-hidden animate-fadeUp-fast">
       {/* IDE Top Bar (56px) */}
-      <header className="h-14 border-b border-white/10 bg-[#0A0A0F] px-3 sm:px-4 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="h-14 border-b border-white/10 bg-[#0A0A0F]/85 backdrop-blur-md px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           <button
             type="button"
             onClick={handleBackHome}
@@ -1366,7 +1384,7 @@ export default function AIAppBuilderPage() {
 
           <div className="h-4 w-px bg-white/10 shrink-0" />
 
-          <h1 className="text-sm sm:text-[15px] font-semibold text-[#F4F4F5] truncate">
+          <h1 className="text-sm sm:text-[15px] font-semibold text-[#F4F4F5] truncate min-w-0">
             {project.title || 'Untitled App'}
           </h1>
 
@@ -1398,6 +1416,13 @@ export default function AIAppBuilderPage() {
         </div>
       </header>
 
+      {/* Top Indeterminate Progress Track while building */}
+      {project.status === 'building' && (
+        <div className="h-[3px] w-full bg-white/[0.04] overflow-hidden shrink-0" aria-hidden="true">
+          <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-[#7C6CFF] via-[#9D7BFF] to-[#7C6CFF] animate-progressSlide" />
+        </div>
+      )}
+
       {/* Mobile Segmented Tab Bar */}
       <div className="lg:hidden px-3 py-2 border-b border-white/10 bg-[#121218] shrink-0">
         <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0A0A0F] border border-[#232330]">
@@ -1409,9 +1434,9 @@ export default function AIAppBuilderPage() {
                 key={tab}
                 type="button"
                 onClick={() => setActiveMobileTab(tab)}
-                className={`py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                className={`py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                   isActive
-                    ? 'bg-[#7C6CFF] text-white'
+                    ? 'bg-[#7C6CFF] text-white shadow-sm'
                     : 'text-[#9C9CA8] hover:text-[#F4F4F5]'
                 }`}
               >
@@ -1435,7 +1460,7 @@ export default function AIAppBuilderPage() {
             <span className="text-xs font-semibold text-[#9C9CA8] tracking-wide">
               Files
             </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium tabular-nums bg-[#1A1A24] border border-white/[0.07] text-[#9C9CA8]">
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium tabular-nums bg-[#1A1A24] border border-white/[0.08] text-[#9C9CA8]">
               {project.files.length}
             </span>
           </div>
@@ -1458,12 +1483,12 @@ export default function AIAppBuilderPage() {
                       setCenterMode('code');
                       setActiveMobileTab('preview');
                     }}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition-all cursor-pointer ${
                       pulseKey > 0 ? 'animate-filePulse' : ''
                     } ${
                       isSelected
-                        ? 'bg-[#7C6CFF]/15 text-[#F4F4F5] border border-[#7C6CFF]/35'
-                        : 'text-[#C4C4CE] hover:bg-white/[0.05] border border-transparent'
+                        ? 'bg-[#7C6CFF]/15 text-[#F4F4F5] border border-[#7C6CFF]/40 shadow-[0_2px_10px_rgba(124,108,255,0.12)]'
+                        : 'text-[#C4C4CE] hover:bg-white/[0.05] hover:text-[#F4F4F5] border border-transparent'
                     }`}
                   >
                     <FileIcon className={`w-4 h-4 shrink-0 ${getFileColorClass(file.path)}`} />
@@ -1490,7 +1515,7 @@ export default function AIAppBuilderPage() {
                   onClick={() => setCenterMode('preview')}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     centerMode === 'preview'
-                      ? 'bg-[#7C6CFF] text-white'
+                      ? 'bg-[#7C6CFF] text-white shadow-sm'
                       : 'text-[#9C9CA8] hover:text-[#F4F4F5]'
                   }`}
                 >
@@ -1502,7 +1527,7 @@ export default function AIAppBuilderPage() {
                   onClick={() => setCenterMode('code')}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     centerMode === 'code'
-                      ? 'bg-[#7C6CFF] text-white'
+                      ? 'bg-[#7C6CFF] text-white shadow-sm'
                       : 'text-[#9C9CA8] hover:text-[#F4F4F5]'
                   }`}
                 >
@@ -1533,7 +1558,7 @@ export default function AIAppBuilderPage() {
           <div className="flex-1 min-h-0 p-2.5 sm:p-3 flex flex-col">
             {centerMode === 'preview' ? (
               previewSrcDoc ? (
-                <div className="flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden border border-[#232330] bg-[#15151D] shadow-[0_16px_48px_rgba(0,0,0,0.45)]">
+                <div className="flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden border border-[#232330] bg-[#15151D] shadow-[0_24px_64px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.03)]">
                   {/* Fake browser chrome bar */}
                   <div className="h-9 px-3 bg-[#15151D] border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
                     <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
@@ -1580,7 +1605,7 @@ export default function AIAppBuilderPage() {
                 </div>
               ) : (
                 <div
-                  className={`flex-1 min-h-0 rounded-2xl border border-[#232330] bg-[#121218] flex flex-col items-center justify-center p-6 text-center ${
+                  className={`flex-1 min-h-0 rounded-2xl border border-[#232330] bg-[#121218] shadow-[0_20px_56px_rgba(0,0,0,0.45)] flex flex-col items-center justify-center p-6 text-center ${
                     isWorking ? 'animate-shimmer' : ''
                   }`}
                 >
@@ -1598,7 +1623,7 @@ export default function AIAppBuilderPage() {
                 </div>
               )
             ) : activeFileObject ? (
-              <div className="flex-1 min-h-0 rounded-2xl border border-[#232330] bg-[#0D0D12] overflow-auto">
+              <div className="flex-1 min-h-0 rounded-2xl border border-[#232330] bg-[#0D0D12] shadow-[0_20px_56px_rgba(0,0,0,0.45)] overflow-auto">
                 <div className="min-w-max py-3 font-mono text-[12.5px] leading-6">
                   {activeFileLines.map((line, idx) => (
                     <div
@@ -1614,7 +1639,7 @@ export default function AIAppBuilderPage() {
                 </div>
               </div>
             ) : (
-              <div className="flex-1 min-h-0 rounded-2xl border border-[#232330] bg-[#0D0D12] flex flex-col items-center justify-center p-6 text-center">
+              <div className="flex-1 min-h-0 rounded-2xl border border-[#232330] bg-[#0D0D12] shadow-[0_20px_56px_rgba(0,0,0,0.45)] flex flex-col items-center justify-center p-6 text-center">
                 <div className="w-11 h-11 rounded-2xl bg-[#1A1A24] border border-white/10 flex items-center justify-center mb-3 text-[#9C9CA8]">
                   <CodeIcon className="w-5 h-5" />
                 </div>
@@ -1632,13 +1657,16 @@ export default function AIAppBuilderPage() {
             activeMobileTab === 'chat' ? 'flex' : 'hidden'
           } lg:flex flex-col w-full lg:w-[370px] flex-1 lg:flex-none min-h-0 bg-[#121218] lg:border-l border-white/10 shrink-0`}
         >
-          <div className="h-11 px-4 border-b border-white/10 flex items-center justify-between shrink-0">
-            <span className="text-xs font-semibold text-[#F4F4F5] tracking-wide">
+          <div className="h-11 px-4 border-b border-white/10 bg-[#121218]/90 backdrop-blur-sm flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-semibold text-[#F4F4F5] tracking-wide shrink-0">
               AI Chat
             </span>
-            <span className="text-[11px] text-[#9C9CA8]">
+            <span
+              key={project.phaseText || project.status}
+              className="text-[11px] font-medium text-[#9C9CA8] truncate ml-2 min-w-0 animate-statusFade"
+            >
               {project.status === 'building'
-                ? 'Working'
+                ? `${project.phaseText || 'Thinking'}...`
                 : project.status === 'ready'
                   ? 'Ready'
                   : project.status === 'error'
@@ -1647,25 +1675,59 @@ export default function AIAppBuilderPage() {
             </span>
           </div>
 
-          {/* Scrollable Plan + Messages */}
+          {/* Scrollable Messages -> Plan Card -> Live Status Card -> Error Card */}
           <div ref={chatScrollRef} className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
-            {/* Pinned Plan Card */}
-            {project.plan && (
-              <div className="bg-[#15151D] border border-[#232330] rounded-2xl p-3.5 shadow-sm animate-fadeUp">
-                <div className="text-sm font-semibold text-[#F4F4F5] leading-snug">
-                  {project.plan.title}
+            {/* 1. Chat Messages */}
+            {project.messages.map((msg) =>
+              msg.role === 'user' ? (
+                <div key={msg.id} className="flex justify-end animate-fadeUp-fast">
+                  <div className="max-w-[88%] rounded-2xl rounded-br-sm px-3.5 py-2.5 text-[13px] leading-relaxed bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] text-white shadow-[0_6px_20px_rgba(124,108,255,0.28)]">
+                    {msg.text}
+                  </div>
                 </div>
-                <p className="mt-1 text-xs text-[#9C9CA8] leading-relaxed">
+              ) : (
+                <div key={msg.id} className="flex justify-start items-start gap-2.5 animate-fadeUp-fast">
+                  <div className="w-6 h-6 rounded-full bg-[#7C6CFF]/15 border border-[#7C6CFF]/30 flex items-center justify-center shrink-0 mt-0.5">
+                    <SparklesIcon className="w-3.5 h-3.5 text-[#9D7BFF]" />
+                  </div>
+                  <div className="max-w-[88%] rounded-2xl rounded-bl-sm px-3.5 py-2.5 text-[13px] leading-relaxed bg-[#15151D]/80 backdrop-blur-md border border-[#232330] text-[#E4E4E7] shadow-[0_8px_24px_rgba(0,0,0,0.3)]">
+                    {msg.text}
+                  </div>
+                </div>
+              )
+            )}
+
+            {/* 2. Plan Card (below all messages) */}
+            {project.plan && (
+              <div className="relative overflow-hidden bg-[#15151D] border border-[#232330] rounded-2xl p-3.5 shadow-[0_14px_36px_rgba(0,0,0,0.45)] animate-fadeUp">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#7C6CFF]/70 to-transparent"
+                />
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="text-sm font-semibold text-[#F4F4F5] leading-snug min-w-0">
+                    {project.plan.title}
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-medium tabular-nums bg-[#7C6CFF]/15 border border-[#7C6CFF]/30 text-[#C4B5FD] shrink-0 whitespace-nowrap">
+                    {project.stepStatuses.filter((s) => s === 'done').length}/{project.plan.steps.length} steps
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs text-[#9C9CA8] leading-relaxed line-clamp-2">
                   {project.plan.summary}
                 </p>
 
-                <div className="mt-3 pt-2.5 border-t border-white/[0.07] space-y-2">
+                <div className="mt-3 pt-2.5 border-t border-white/[0.07] space-y-1.5">
                   {project.plan.steps.map((step, idx) => {
                     const st = project.stepStatuses[idx] || 'pending';
                     return (
                       <div
                         key={idx}
-                        className="flex items-start gap-2.5 animate-fadeUp-fast"
+                        style={{ animationDelay: `${idx * 60}ms` }}
+                        className={`flex items-start gap-2.5 px-2.5 py-1.5 rounded-xl border transition-colors animate-fadeUp-fast ${
+                          st === 'active'
+                            ? 'bg-[#7C6CFF]/12 border-[#7C6CFF]/35'
+                            : 'border-transparent'
+                        }`}
                       >
                         <div className="w-5 h-5 flex items-center justify-center shrink-0 mt-0.5">
                           {st === 'active' && (
@@ -1690,7 +1752,7 @@ export default function AIAppBuilderPage() {
                         <span
                           className={`text-xs leading-snug ${
                             st === 'active'
-                              ? 'text-[#F4F4F5] font-medium'
+                              ? 'text-[#F4F4F5] font-semibold'
                               : st === 'done'
                                 ? 'text-[#D4D4DC]'
                                 : st === 'error'
@@ -1707,40 +1769,33 @@ export default function AIAppBuilderPage() {
               </div>
             )}
 
-            {/* Chat Messages */}
-            {project.messages.map((msg) =>
-              msg.role === 'user' ? (
-                <div key={msg.id} className="flex justify-end animate-fadeUp-fast">
-                  <div className="max-w-[88%] rounded-2xl rounded-br-sm px-3.5 py-2.5 text-[13px] leading-relaxed bg-gradient-to-br from-[#7C6CFF] to-[#8F74FF] text-white shadow-sm">
-                    {msg.text}
-                  </div>
-                </div>
-              ) : (
-                <div key={msg.id} className="flex justify-start animate-fadeUp-fast">
-                  <div className="max-w-[92%] rounded-2xl rounded-bl-sm px-3.5 py-2.5 text-[13px] leading-relaxed bg-[#15151D] border border-[#232330] text-[#E4E4E7] flex items-start gap-2">
-                    <SparklesIcon className="w-3.5 h-3.5 text-[#9D7BFF] shrink-0 mt-1" />
-                    <span>{msg.text}</span>
-                  </div>
-                </div>
-              )
-            )}
-
-            {/* Build Status Card */}
+            {/* 3. Live Status Card (below Plan Card, only while building) */}
             {project.status === 'building' && (
-              <div className="bg-[#15151D] border border-[#7C6CFF]/35 rounded-2xl px-3.5 py-3 flex items-center gap-3 animate-fadeUp-fast">
-                <span className="w-4 h-4 rounded-full border-2 border-[#7C6CFF]/25 border-t-[#7C6CFF] animate-spinRing shrink-0" />
-                <div className="text-xs font-medium text-[#E4E4E7] flex items-center flex-wrap gap-1">
-                  <span>{project.phaseText || 'Thinking'}</span>
-                  <span className="inline-flex items-center gap-0.5 ml-0.5" aria-hidden="true">
-                    <span className="w-1 h-1 rounded-full bg-[#9D7BFF] bounce-dot-1" />
-                    <span className="w-1 h-1 rounded-full bg-[#9D7BFF] bounce-dot-2" />
-                    <span className="w-1 h-1 rounded-full bg-[#9D7BFF] bounce-dot-3" />
+              <div className="relative overflow-hidden bg-[#15151D] border border-[#7C6CFF]/35 rounded-2xl px-3.5 py-3 shadow-[0_14px_36px_rgba(0,0,0,0.45)] flex items-center gap-3 animate-fadeUp-fast">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#7C6CFF]/75 to-transparent animate-glowPulse"
+                />
+                <div className="relative w-4 h-4 shrink-0">
+                  <span className="absolute inset-0 rounded-full border-2 border-[#7C6CFF]/20" />
+                  <span className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#7C6CFF] animate-spinRing" />
+                </div>
+                <div className="min-w-0 flex items-center flex-wrap gap-1.5">
+                  <div key={project.phaseText || 'Thinking'} className="animate-statusFade min-w-0">
+                    <span className="text-xs font-medium text-shimmer break-words">
+                      {project.phaseText || 'Thinking'}
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 shrink-0" aria-hidden="true">
+                    <span className="w-1 h-1 rounded-full bg-[#9D7BFF] typing-dot-1" />
+                    <span className="w-1 h-1 rounded-full bg-[#9D7BFF] typing-dot-2" />
+                    <span className="w-1 h-1 rounded-full bg-[#9D7BFF] typing-dot-3" />
                   </span>
                 </div>
               </div>
             )}
 
-            {/* Error Card */}
+            {/* 4. Error Card (below Status Card) */}
             {project.status === 'error' && project.errorMessage && (
               <div className="bg-[#F87171]/10 border border-[#F87171]/30 rounded-2xl p-3.5 space-y-2.5 animate-fadeUp-fast">
                 <p className="text-xs text-[#FCA5A5] leading-relaxed">
@@ -1761,7 +1816,7 @@ export default function AIAppBuilderPage() {
 
           {/* Bottom Mini Chat Box */}
           <div className="p-3 border-t border-white/10 bg-[#121218] shrink-0">
-            <div className="bg-[#15151D] border border-[#232330] rounded-2xl p-2.5 flex items-end gap-2 transition-all focus-within:border-[#7C6CFF] focus-within:ring-2 focus-within:ring-[#7C6CFF]/20">
+            <div className="bg-[#15151D]/85 backdrop-blur-md border border-[#232330] rounded-2xl p-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.4)] flex items-end gap-2 transition-all focus-within:border-[#7C6CFF] focus-within:ring-2 focus-within:ring-[#7C6CFF]/20">
               <textarea
                 ref={followUpTextareaRef}
                 rows={2}
@@ -1781,7 +1836,7 @@ export default function AIAppBuilderPage() {
                 className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 ${
                   isWorking || !followUpInput.trim() || !project.plan
                     ? 'bg-[#232330] text-[#6B6B78] cursor-not-allowed'
-                    : 'bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] text-white shadow-[0_4px_16px_rgba(124,108,255,0.35)] hover:brightness-110 active:scale-95 cursor-pointer'
+                    : 'bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] text-white shadow-[0_4px_16px_rgba(124,108,255,0.4)] hover:brightness-110 active:scale-95 cursor-pointer'
                 }`}
               >
                 <ArrowUpIcon className="w-4 h-4" />
