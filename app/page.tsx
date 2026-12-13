@@ -77,6 +77,8 @@ interface ProjectHistoryRecord {
   prompt: string;
   createdAt: number;
   updatedAt: number;
+  pinned?: boolean;
+  pinnedAt?: number;
   project: ProjectState;
 }
 
@@ -109,7 +111,15 @@ async function idbGetAllProjects(): Promise<ProjectHistoryRecord[]> {
     const all = (await idbRequestToPromise(
       tx.objectStore(HISTORY_STORE).getAll() as IDBRequest<ProjectHistoryRecord[]>
     )) as ProjectHistoryRecord[];
-    return (all || []).sort((a, b) => b.updatedAt - a.updatedAt);
+    return (all || []).sort((a, b) => {
+      const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      if (a.pinned && b.pinned) {
+        const pinnedAtDiff = (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0);
+        if (pinnedAtDiff !== 0) return pinnedAtDiff;
+      }
+      return b.updatedAt - a.updatedAt;
+    });
   } finally {
     db.close();
   }
@@ -304,20 +314,29 @@ function TrashIcon({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
-function XIcon({ className = 'w-4 h-4' }: { className?: string }) {
+function StopIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M18 6 6 18" />
-      <path d="M6 6l12 12" />
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <rect x="6" y="6" width="12" height="12" rx="2.5" />
     </svg>
   );
 }
 
-function PlusIcon({ className = 'w-4 h-4' }: { className?: string }) {
+function DotsVerticalIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="12" cy="5" r="1.75" />
+      <circle cx="12" cy="12" r="1.75" />
+      <circle cx="12" cy="19" r="1.75" />
+    </svg>
+  );
+}
+
+function PinIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 5v14" />
-      <path d="M5 12h14" />
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
     </svg>
   );
 }
@@ -450,6 +469,14 @@ function isBuilderResponseValid(data: unknown): data is BuilderResponse {
   return true;
 }
 
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  return (
+    !!signal?.aborted ||
+    (err instanceof Error && err.name === 'AbortError') ||
+    (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError')
+  );
+}
+
 async function callOpenRouter(
   apiKey: string,
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
@@ -475,7 +502,7 @@ async function callOpenRouter(
       signal,
     });
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (isAbortError(err, signal)) {
       throw err;
     }
     throw new ApiRequestError('Network error while connecting to OpenRouter. Check your connection and press Retry.');
@@ -491,7 +518,10 @@ async function callOpenRouter(
   let data: Record<string, unknown>;
   try {
     data = (await response.json()) as Record<string, unknown>;
-  } catch {
+  } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
     throw new ApiRequestError(`OpenRouter returned an unexpected response (HTTP ${response.status}). Press Retry to try again.`);
   }
 
@@ -549,7 +579,10 @@ async function callAIJson<T>(
   const firstRaw = await callAI(apiKey, systemPrompt, userContent, temperature, signal);
   try {
     return parseJSON(firstRaw, validate);
-  } catch {
+  } catch (err) {
+    if (isAbortError(err, signal)) {
+      throw err;
+    }
     // Auto-retry ONCE on JSON parse/validation failure
     const retryRaw = await callOpenRouter(
       apiKey,
@@ -567,7 +600,10 @@ async function callAIJson<T>(
     );
     try {
       return parseJSON(retryRaw, validate);
-    } catch {
+    } catch (retryErr) {
+      if (isAbortError(retryErr, signal)) {
+        throw retryErr;
+      }
       throw new Error('The AI returned malformed output twice. Press Retry to try this step again.');
     }
   }
@@ -786,8 +822,7 @@ export default function AIAppBuilderPage() {
 
   // History state & refs
   const [historyRecords, setHistoryRecords] = useState<ProjectHistoryRecord[]>([]);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [currentHistoryId, setCurrentHistoryId] = useState<string | null>(null);
   const currentHistoryIdRef = useRef<string | null>(null);
 
@@ -800,7 +835,7 @@ export default function AIAppBuilderPage() {
       const all = await idbGetAllProjects();
       setHistoryRecords(all);
     } catch {
-      // IndexedDB unavailable: history panel simply shows the empty state.
+      // IndexedDB unavailable: history section simply shows the empty state.
     }
   }
 
@@ -810,10 +845,14 @@ export default function AIAppBuilderPage() {
       const snapshot = normalizeProjectForHistory(snapshotInput);
       let id = currentHistoryIdRef.current;
       let createdAt = now;
+      let pinned = false;
+      let pinnedAt: number | undefined = undefined;
       if (id) {
         const existing = await idbGetProject(id);
         if (existing) {
           createdAt = existing.createdAt;
+          pinned = existing.pinned ?? false;
+          pinnedAt = existing.pinnedAt;
         } else {
           id = null;
         }
@@ -832,6 +871,8 @@ export default function AIAppBuilderPage() {
         prompt: snapshot.prompt,
         createdAt,
         updatedAt: now,
+        pinned,
+        pinnedAt,
         project: snapshot,
       };
       await idbPutProject(record);
@@ -843,14 +884,8 @@ export default function AIAppBuilderPage() {
     }
   }
 
-  async function handleOpenHistoryPanel() {
-    setHistoryOpen(true);
-    setHistoryLoading(true);
-    await refreshHistoryList();
-    setHistoryLoading(false);
-  }
-
   function handleOpenHistoryProject(record: ProjectHistoryRecord) {
+    setOpenMenuId(null);
     cancelActiveBuild();
     const restored = normalizeProjectForHistory(record.project);
     currentHistoryIdRef.current = record.id;
@@ -859,11 +894,30 @@ export default function AIAppBuilderPage() {
     setCenterMode('preview');
     setActiveMobileTab(restored.files.length > 0 ? 'preview' : 'chat');
     setCurrentView('ide');
-    setHistoryOpen(false);
+  }
+
+  async function handleTogglePin(id: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    setOpenMenuId(null);
+    try {
+      const existing = await idbGetProject(id);
+      if (!existing) return;
+      const nextPinned = !existing.pinned;
+      const updated: ProjectHistoryRecord = {
+        ...existing,
+        pinned: nextPinned,
+        pinnedAt: nextPinned ? new Date().getTime() : undefined,
+      };
+      await idbPutProject(updated);
+    } catch {
+      // Best-effort storage
+    }
+    await refreshHistoryList();
   }
 
   async function handleDeleteHistoryProject(id: string, e: React.MouseEvent) {
     e.stopPropagation();
+    setOpenMenuId(null);
     try {
       await idbDeleteProject(id);
     } catch {
@@ -874,11 +928,6 @@ export default function AIAppBuilderPage() {
       setCurrentHistoryId(null);
     }
     await refreshHistoryList();
-  }
-
-  function handleNewProjectFromHistory() {
-    setHistoryOpen(false);
-    setCurrentView('home');
   }
 
   // Refs for cancellation & DOM control
@@ -1035,16 +1084,20 @@ export default function AIAppBuilderPage() {
   }
 
   function cancelActiveBuild() {
-    sessionIdRef.current += 1;
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
+    try {
+      abortControllerRef.current?.abort();
+    } catch {
+      // noop
     }
+    abortControllerRef.current = null;
+    sessionIdRef.current += 1;
   }
 
   function handleBackHome() {
     cancelActiveBuild();
+    setOpenMenuId(null);
     setCurrentView('home');
+    void refreshHistoryList();
   }
 
   async function runBuildSteps(
@@ -1055,127 +1108,140 @@ export default function AIAppBuilderPage() {
     idea: string,
     framework: Framework,
     startingFiles: GeneratedFile[],
-    signal: AbortSignal
+    signal?: AbortSignal
   ) {
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    if (signal?.aborted) {
+      controller.abort();
+    } else if (signal) {
+      signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+
     let workingFiles = [...startingFiles];
 
-    for (let i = startIndex; i < initialPlan.steps.length; i++) {
-      if (sessionIdRef.current !== sessionId || signal.aborted) return;
+    try {
+      for (let i = startIndex; i < initialPlan.steps.length; i++) {
+        if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
 
-      const step = initialPlan.steps[i];
-      const stepLabel = `Building step ${i + 1} of ${initialPlan.steps.length}: ${step.title}`;
+        const step = initialPlan.steps[i];
+        const stepLabel = `Building step ${i + 1} of ${initialPlan.steps.length}: ${step.title}`;
 
-      setProject((prev) => {
-        const nextStatuses = [...prev.stepStatuses];
-        nextStatuses[i] = 'active';
-        return {
-          ...prev,
-          status: 'building',
-          phaseText: stepLabel,
-          errorMessage: null,
-          failedAction: null,
-          stepStatuses: nextStatuses,
-        };
-      });
-
-      const builderPayload = {
-        idea,
-        framework,
-        plan: initialPlan,
-        currentStepIndex: i,
-        currentStep: step,
-        completedSteps: initialPlan.steps.slice(0, i).map((s) => s.title),
-        currentFiles: workingFiles,
-      };
-
-      const userContent = `${JSON.stringify(builderPayload)}\n\nReturn complete files for this step.`;
-
-      let result: BuilderResponse;
-      try {
-        result = await callAIJson<BuilderResponse>(
-          apiKey,
-          BUILDER_SYSTEM_PROMPT,
-          userContent,
-          0.45,
-          isBuilderResponseValid,
-          signal
-        );
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (sessionIdRef.current !== sessionId) return;
-        const msg = err instanceof Error ? err.message : 'Something went wrong while building this step.';
         setProject((prev) => {
           const nextStatuses = [...prev.stepStatuses];
-          nextStatuses[i] = 'error';
+          nextStatuses[i] = 'active';
           return {
             ...prev,
-            status: 'error',
-            phaseText: 'Error',
-            errorMessage: msg,
-            failedAction: { type: 'buildStep', stepIndex: i },
+            status: 'building',
+            phaseText: stepLabel,
+            errorMessage: null,
+            failedAction: null,
             stepStatuses: nextStatuses,
           };
         });
-        return;
+
+        const builderPayload = {
+          idea,
+          framework,
+          plan: initialPlan,
+          currentStepIndex: i,
+          currentStep: step,
+          completedSteps: initialPlan.steps.slice(0, i).map((s) => s.title),
+          currentFiles: workingFiles,
+        };
+
+        const userContent = `${JSON.stringify(builderPayload)}\n\nReturn complete files for this step.`;
+
+        let result: BuilderResponse;
+        try {
+          result = await callAIJson<BuilderResponse>(
+            apiKey,
+            BUILDER_SYSTEM_PROMPT,
+            userContent,
+            0.45,
+            isBuilderResponseValid,
+            controller.signal
+          );
+        } catch (err) {
+          if (isAbortError(err, controller.signal) || sessionIdRef.current !== sessionId) return;
+          const msg = err instanceof Error ? err.message : 'Something went wrong while building this step.';
+          setProject((prev) => {
+            const nextStatuses = [...prev.stepStatuses];
+            nextStatuses[i] = 'error';
+            return {
+              ...prev,
+              status: 'error',
+              phaseText: 'Error',
+              errorMessage: msg,
+              failedAction: { type: 'buildStep', stepIndex: i },
+              stepStatuses: nextStatuses,
+            };
+          });
+          return;
+        }
+
+        if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
+
+        const { merged, changedPaths } = mergeFiles(workingFiles, result.files, framework);
+        workingFiles = merged;
+        triggerFilePulse(changedPaths, new Date().getTime());
+
+        const nextStatuses = [...projectRef.current.stepStatuses];
+        nextStatuses[i] = 'done';
+        const defaultActive =
+          projectRef.current.activeFile && workingFiles.some((f) => f.path === projectRef.current.activeFile)
+            ? projectRef.current.activeFile
+            : framework === 'react'
+              ? workingFiles.find((f) => f.path === 'src/App.jsx')?.path || workingFiles[0]?.path || null
+              : workingFiles[0]?.path || null;
+
+        const nextProject: ProjectState = {
+          ...projectRef.current,
+          files: workingFiles,
+          activeFile: defaultActive,
+          stepStatuses: nextStatuses,
+          previewKey: projectRef.current.previewKey + 1,
+          messages: [
+            ...projectRef.current.messages,
+            {
+              id: makeId(),
+              role: 'ai',
+              text: result.explanation,
+            },
+          ],
+        };
+
+        setProject(nextProject);
+        await saveProjectToHistory(nextProject, new Date().getTime());
       }
 
-      if (sessionIdRef.current !== sessionId || signal.aborted) return;
+      if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
 
-      const { merged, changedPaths } = mergeFiles(workingFiles, result.files, framework);
-      workingFiles = merged;
-      triggerFilePulse(changedPaths, new Date().getTime());
-
-      const nextStatuses = [...projectRef.current.stepStatuses];
-      nextStatuses[i] = 'done';
-      const defaultActive =
-        projectRef.current.activeFile && workingFiles.some((f) => f.path === projectRef.current.activeFile)
-          ? projectRef.current.activeFile
-          : framework === 'react'
-            ? workingFiles.find((f) => f.path === 'src/App.jsx')?.path || workingFiles[0]?.path || null
-            : workingFiles[0]?.path || null;
-
-      const nextProject: ProjectState = {
+      const finalReadyProject: ProjectState = {
         ...projectRef.current,
-        files: workingFiles,
-        activeFile: defaultActive,
-        stepStatuses: nextStatuses,
-        previewKey: projectRef.current.previewKey + 1,
+        status: 'ready',
+        phaseText: 'Ready',
+        errorMessage: null,
+        failedAction: null,
         messages: [
           ...projectRef.current.messages,
           {
             id: makeId(),
             role: 'ai',
-            text: result.explanation,
+            text: 'Your app is ready. Want any changes? Just tell me in the chat.',
           },
         ],
       };
 
-      setProject(nextProject);
-      await saveProjectToHistory(nextProject, new Date().getTime());
+      setProject(finalReadyProject);
+      await saveProjectToHistory(finalReadyProject, new Date().getTime());
+
+      setActiveMobileTab('preview');
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
-
-    if (sessionIdRef.current !== sessionId || signal.aborted) return;
-
-    const finalReadyProject: ProjectState = {
-      ...projectRef.current,
-      status: 'ready',
-      phaseText: 'Ready',
-      errorMessage: null,
-      failedAction: null,
-      messages: [
-        ...projectRef.current.messages,
-        {
-          id: makeId(),
-          role: 'ai',
-          text: 'Your app is ready. Want any changes? Just tell me in the chat.',
-        },
-      ],
-    };
-
-    setProject(finalReadyProject);
-    await saveProjectToHistory(finalReadyProject, new Date().getTime());
-
-    setActiveMobileTab('preview');
   }
 
   async function startInitialBuild(idea: string, framework: Framework, existingMessages?: ChatMessage[]) {
@@ -1214,7 +1280,7 @@ export default function AIAppBuilderPage() {
 
     try {
       await sleep(600, controller.signal);
-      if (sessionIdRef.current !== sessionId) return;
+      if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
 
       setProject((prev) => ({
         ...prev,
@@ -1284,8 +1350,7 @@ export default function AIAppBuilderPage() {
         controller.signal
       );
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (sessionIdRef.current !== sessionId) return;
+      if (isAbortError(err, controller.signal) || sessionId !== sessionIdRef.current) return;
       const msg = err instanceof Error ? err.message : 'Failed to create app plan.';
       setProject((prev) => ({
         ...prev,
@@ -1294,6 +1359,10 @@ export default function AIAppBuilderPage() {
         errorMessage: msg,
         failedAction: { type: 'planner', prompt: idea, framework },
       }));
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
   }
 
@@ -1333,7 +1402,7 @@ export default function AIAppBuilderPage() {
 
     try {
       await sleep(350, controller.signal);
-      if (sessionIdRef.current !== sessionId) return;
+      if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
 
       setProject((prev) => ({
         ...prev,
@@ -1345,16 +1414,27 @@ export default function AIAppBuilderPage() {
         text: m.text,
       }));
 
+      const pendingSteps = snap.plan.steps
+        .filter((_, idx) => snap.stepStatuses[idx] === 'pending')
+        .map((s) => s.title);
+
       const payload = {
         idea: snap.prompt,
         framework: snap.framework,
         plan: snap.plan,
         currentFiles: snap.files,
         recentMessages: last6,
+        pendingSteps,
         userRequest: userMessage,
       };
 
-      const instruction = `${JSON.stringify(payload)}\n\nApply the user's requested change. Return complete updated files for ALL files of this framework.`;
+      const isContinueRequest =
+        /^(continue|resume)$/i.test(userMessage.trim()) && pendingSteps.length > 0;
+      const instruction = `${JSON.stringify(payload)}\n\nApply the user's requested change.${
+        isContinueRequest
+          ? ` The user asked to continue a paused build. Prioritize the pending steps: ${pendingSteps.join(', ')}.`
+          : ''
+      } Return complete updated files for ALL files of this framework.`;
 
       const result = await callAIJson<BuilderResponse>(
         apiKey,
@@ -1376,7 +1456,7 @@ export default function AIAppBuilderPage() {
         phaseText: 'Refreshing preview',
         previewKey: snap.previewKey + 1,
         messages: [
-          ...snap.messages,
+          ...updatedMessages,
           {
             id: makeId(),
             role: 'ai',
@@ -1389,7 +1469,7 @@ export default function AIAppBuilderPage() {
       await saveProjectToHistory(nextProject, new Date().getTime());
 
       await sleep(450, controller.signal);
-      if (sessionIdRef.current !== sessionId) return;
+      if (sessionIdRef.current !== sessionId || controller.signal.aborted) return;
 
       const readyProject: ProjectState = {
         ...nextProject,
@@ -1402,8 +1482,7 @@ export default function AIAppBuilderPage() {
       await saveProjectToHistory(readyProject, new Date().getTime());
       setActiveMobileTab('preview');
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (sessionIdRef.current !== sessionId) return;
+      if (isAbortError(err, controller.signal) || sessionIdRef.current !== sessionId) return;
       const msg = err instanceof Error ? err.message : 'Failed to apply requested change.';
       setProject((prev) => ({
         ...prev,
@@ -1412,6 +1491,51 @@ export default function AIAppBuilderPage() {
         errorMessage: msg,
         failedAction: { type: 'followup', userMessage },
       }));
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+    }
+  }
+
+  function handleStopBuild() {
+    cancelActiveBuild();
+    const current = projectRef.current;
+    const activeIndex = current.stepStatuses.findIndex((s) => s === 'active');
+    const activeTitle =
+      activeIndex >= 0 && current.plan?.steps[activeIndex]
+        ? current.plan.steps[activeIndex].title
+        : null;
+    const nextStepStatuses: StepStatus[] = current.stepStatuses.map((s) =>
+      s === 'active' ? 'pending' : s
+    );
+    const stoppedText = activeTitle
+      ? `Build paused during "${activeTitle}". Type "continue" or tell me what to change next.`
+      : 'Build paused. Type "continue" or tell me what to change next.';
+
+    const stoppedProject: ProjectState = {
+      ...current,
+      status: current.plan ? 'ready' : 'idle',
+      phaseText: 'Paused',
+      stepStatuses: nextStepStatuses,
+      errorMessage: null,
+      failedAction: null,
+      messages: [
+        ...current.messages,
+        {
+          id: makeId(),
+          role: 'ai',
+          text: stoppedText,
+        },
+      ],
+    };
+
+    setProject(stoppedProject);
+
+    if (!current.plan) {
+      setCurrentView('home');
+    } else {
+      void saveProjectToHistory(stoppedProject, new Date().getTime());
     }
   }
 
@@ -1494,109 +1618,6 @@ export default function AIAppBuilderPage() {
     }));
   }
 
-  const historyPanel = historyOpen && (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) setHistoryOpen(false);
-      }}
-    >
-      <div
-        className="w-full sm:max-w-lg max-h-[85dvh] flex flex-col bg-[#121218] border border-[#232330] rounded-t-3xl sm:rounded-3xl shadow-[0_24px_64px_rgba(0,0,0,0.6)] overflow-hidden animate-fadeUp-fast"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <HistoryIcon className="w-4 h-4 text-[#7C6CFF]" />
-            <span className="font-semibold text-sm text-[#F4F4F5]">Project History</span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium tabular-nums bg-white/[0.06] border border-white/10 text-[#9C9CA8]">
-              {historyRecords.length}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleNewProjectFromHistory}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#7C6CFF] text-white shadow-sm hover:brightness-110 transition-all cursor-pointer"
-            >
-              <PlusIcon className="w-3.5 h-3.5" />
-              New
-            </button>
-            <button
-              type="button"
-              onClick={() => setHistoryOpen(false)}
-              aria-label="Close history"
-              className="p-1 rounded-lg text-[#9C9CA8] hover:text-[#F4F4F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
-            >
-              <XIcon className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          {historyLoading ? (
-            <div className="text-center py-10 text-xs text-[#9C9CA8] animate-pulse">
-              Loading history...
-            </div>
-          ) : historyRecords.length === 0 ? (
-            <div className="text-center py-10 px-4 space-y-2">
-              <div className="w-10 h-10 rounded-2xl bg-[#15151D] border border-white/10 flex items-center justify-center mx-auto text-[#9C9CA8]">
-                <HistoryIcon className="w-5 h-5" />
-              </div>
-              <p className="text-sm font-medium text-[#F4F4F5]">No saved projects yet</p>
-              <p className="text-xs text-[#9C9CA8]">Build an app and it will appear here automatically.</p>
-            </div>
-          ) : (
-            historyRecords.map((record) => {
-              const isCurrent = record.id === currentHistoryId;
-              return (
-                <div
-                  key={record.id}
-                  onClick={() => handleOpenHistoryProject(record)}
-                  className={`w-full text-left p-3 rounded-2xl bg-[#15151D] border transition flex items-start gap-3 cursor-pointer ${
-                    isCurrent
-                      ? 'border-[#7C6CFF]/40 ring-1 ring-[#7C6CFF]/20'
-                      : 'border-[#232330] hover:border-[#7C6CFF]/40'
-                  }`}
-                >
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="truncate text-sm font-medium text-[#F4F4F5]">
-                        {record.title}
-                      </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[#9C9CA8] uppercase">
-                        {record.framework}
-                      </span>
-                      {isCurrent && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#7C6CFF]/25 border border-[#7C6CFF]/40 text-[#C4B5FD] font-medium">
-                          Current
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 text-xs text-[#9C9CA8] line-clamp-1">
-                      {record.prompt}
-                    </p>
-                    <p className="mt-1.5 text-[11px] text-[#6B6B78]">
-                      {formatRelativeTime(record.updatedAt)} · {record.project.files.length} files
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => handleDeleteHistoryProject(record.id, e)}
-                    aria-label="Delete project"
-                    className="p-2 rounded-lg text-[#9C9CA8] hover:text-[#F87171] hover:bg-[#F87171]/10 transition-colors shrink-0 cursor-pointer"
-                  >
-                    <TrashIcon className="w-4 h-4" />
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-    </div>
-  );
-
   if (!hydrated) {
     return <div className="min-h-screen bg-[#0A0A0F]" />;
   }
@@ -1641,15 +1662,6 @@ export default function AIAppBuilderPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleOpenHistoryPanel}
-              aria-label="Project history"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#15151D]/90 border border-white/10 text-[#9C9CA8] hover:text-[#F4F4F5] hover:border-[#7C6CFF]/40 transition-colors cursor-pointer"
-            >
-              <HistoryIcon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">History</span>
-            </button>
             <span className="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[#15151D]/90 border border-white/10 text-[#9C9CA8] whitespace-nowrap shadow-sm">
               Muse Ember 1.1 · OpenRouter
             </span>
@@ -1815,13 +1827,150 @@ export default function AIAppBuilderPage() {
                 </p>
               )}
             </div>
+
+            {/* Your Projects (IndexedDB History) */}
+            <section
+              className="animate-fadeUp w-full mt-10"
+              style={{ animationDelay: '340ms' }}
+            >
+              <div className="flex items-center justify-between gap-2 mb-3.5 px-1">
+                <div className="flex items-center gap-2">
+                  <HistoryIcon className="w-4 h-4 text-[#7C6CFF]" />
+                  <h2 className="text-sm font-semibold text-[#F4F4F5]">Your Projects</h2>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-medium tabular-nums bg-white/[0.06] border border-white/10 text-[#9C9CA8]">
+                    {historyRecords.length}
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#6B6B78]">
+                  Saved locally in your browser
+                </span>
+              </div>
+
+              {openMenuId && (
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenMenuId(null);
+                  }}
+                />
+              )}
+
+              {historyRecords.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#232330] bg-[#121218]/60 px-4 py-8 text-center">
+                  <p className="text-sm font-medium text-[#9C9CA8]">No saved projects yet</p>
+                  <p className="mt-1 text-xs text-[#6B6B78]">
+                    Build an app above and it will appear here automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {historyRecords.map((record) => {
+                    const isCurrent = record.id === currentHistoryId;
+                    const isMenuOpen = openMenuId === record.id;
+                    const totalSteps = record.project.plan?.steps.length ?? 0;
+                    const doneSteps = record.project.stepStatuses.filter((s) => s === 'done').length;
+
+                    return (
+                      <div
+                        key={record.id}
+                        onClick={() => handleOpenHistoryProject(record)}
+                        className={`relative w-full text-left p-3.5 rounded-2xl bg-[#15151D]/90 border transition flex items-start gap-3 cursor-pointer ${
+                          isCurrent
+                            ? 'border-[#7C6CFF]/45 ring-1 ring-[#7C6CFF]/20'
+                            : 'border-[#232330] hover:border-[#7C6CFF]/40'
+                        }`}
+                      >
+                        <div
+                          className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                            record.framework === 'react'
+                              ? 'bg-blue-500/10 border-blue-500/25 text-blue-400'
+                              : 'bg-orange-500/10 border-orange-500/25 text-orange-400'
+                          }`}
+                        >
+                          <CodeIcon className="w-4 h-4" />
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="truncate text-sm font-medium text-[#F4F4F5]">
+                              {record.title}
+                            </span>
+                            {record.pinned && (
+                              <span
+                                title="Pinned"
+                                className="inline-flex items-center text-[#C4B5FD] shrink-0"
+                              >
+                                <PinIcon className="w-3.5 h-3.5" />
+                              </span>
+                            )}
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[#9C9CA8] uppercase">
+                              {record.framework}
+                            </span>
+                            {isCurrent && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#7C6CFF]/25 border border-[#7C6CFF]/40 text-[#C4B5FD] font-medium">
+                                Current
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs text-[#9C9CA8] line-clamp-1">
+                            {record.prompt}
+                          </p>
+                          <p className="mt-1.5 text-[11px] text-[#6B6B78]">
+                            {formatRelativeTime(record.updatedAt)} · {record.project.files.length} files
+                            {totalSteps > 0 ? ` · ${doneSteps}/${totalSteps} steps` : ''}
+                          </p>
+                        </div>
+
+                        <div
+                          className="relative shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuId((prev) => (prev === record.id ? null : record.id));
+                            }}
+                            aria-label="Project options"
+                            className="p-1.5 rounded-lg text-[#9C9CA8] hover:text-[#F4F4F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                          >
+                            <DotsVerticalIcon className="w-4 h-4" />
+                          </button>
+
+                          {isMenuOpen && (
+                            <div className="absolute right-0 top-9 z-50 w-36 rounded-xl bg-[#181822] border border-[#2A2A38] shadow-[0_16px_40px_rgba(0,0,0,0.6)] py-1 animate-fadeUp-fast">
+                              <button
+                                type="button"
+                                onClick={(e) => handleTogglePin(record.id, e)}
+                                className="w-full px-3 py-2 text-left text-xs font-medium text-[#E4E4E7] hover:bg-white/[0.06] flex items-center gap-2 transition-colors cursor-pointer"
+                              >
+                                <PinIcon className="w-3.5 h-3.5 text-[#9C9CA8]" />
+                                {record.pinned ? 'Unpin' : 'Pin'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteHistoryProject(record.id, e)}
+                                className="w-full px-3 py-2 text-left text-xs font-medium text-[#FCA5A5] hover:bg-[#F87171]/10 flex items-center gap-2 transition-colors cursor-pointer"
+                              >
+                                <TrashIcon className="w-3.5 h-3.5" />
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
         </main>
 
         <footer className="relative z-10 py-5 text-center text-xs text-[#6B6B78]">
           Powered by OpenRouter · Meta Muse Ember 1.1 (free)
         </footer>
-        {historyPanel}
       </div>
     );
   }
@@ -1860,10 +2009,10 @@ export default function AIAppBuilderPage() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={handleOpenHistoryPanel}
+            onClick={() => handleBackHome()}
             disabled={isWorking}
-            title="Project history"
-            aria-label="Project history"
+            title="All projects"
+            aria-label="All projects"
             className="p-2 rounded-lg border border-white/10 bg-[#15151D] text-[#9C9CA8] hover:text-[#F4F4F5] hover:border-[#7C6CFF]/40 transition-colors disabled:opacity-40 cursor-pointer"
           >
             <HistoryIcon className="w-4 h-4" />
@@ -1878,7 +2027,7 @@ export default function AIAppBuilderPage() {
             {project.status === 'ready' && (
               <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-[#34D399]/10 border border-[#34D399]/25 text-[#34D399] whitespace-nowrap">
                 <span className="w-2 h-2 rounded-full bg-[#34D399]" />
-                Ready
+                {project.phaseText === 'Paused' ? 'Paused' : 'Ready'}
               </span>
             )}
             {project.status === 'error' && (
@@ -2143,7 +2292,9 @@ export default function AIAppBuilderPage() {
               {project.status === 'building'
                 ? `${project.phaseText || 'Thinking'}...`
                 : project.status === 'ready'
-                  ? 'Ready'
+                  ? project.phaseText === 'Paused'
+                    ? 'Paused'
+                    : 'Ready'
                   : project.status === 'error'
                     ? 'Paused'
                     : 'Idle'}
@@ -2255,7 +2406,7 @@ export default function AIAppBuilderPage() {
                   <span className="absolute inset-0 rounded-full border-2 border-[#7C6CFF]/20" />
                   <span className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#7C6CFF] animate-spinRing" />
                 </div>
-                <div className="min-w-0 flex items-center flex-wrap gap-1.5">
+                <div className="min-w-0 flex-1 flex items-center flex-wrap gap-1.5">
                   <div key={project.phaseText || 'Thinking'} className="animate-statusFade min-w-0">
                     <span className="text-xs font-medium text-shimmer break-words">
                       {project.phaseText || 'Thinking'}
@@ -2267,6 +2418,16 @@ export default function AIAppBuilderPage() {
                     <span className="w-1 h-1 rounded-full bg-[#9D7BFF] typing-dot-3" />
                   </span>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleStopBuild}
+                  aria-label="Stop building"
+                  title="Stop building"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#EF4444]/15 hover:bg-[#EF4444]/25 border border-[#EF4444]/35 text-[#FCA5A5] transition-colors shrink-0 cursor-pointer"
+                >
+                  <StopIcon className="w-3 h-3" />
+                  Stop
+                </button>
               </div>
             )}
 
@@ -2298,29 +2459,44 @@ export default function AIAppBuilderPage() {
                 value={followUpInput}
                 onChange={(e) => setFollowUpInput(e.target.value)}
                 onKeyDown={handleFollowUpKeyDown}
-                disabled={isWorking || !project.plan}
-                placeholder="Tell AI what to change... e.g. make the header blue and add a dark mode toggle"
+                disabled={!project.plan}
+                placeholder={
+                  isWorking
+                    ? 'AI is building... press the stop button to interrupt'
+                    : 'Tell AI what to change... e.g. make the header blue and add a dark mode toggle'
+                }
                 aria-label="Tell AI what to change"
                 className="flex-1 min-w-0 bg-transparent text-[13px] text-[#F4F4F5] placeholder:text-[#6B6B78] leading-relaxed resize-none focus:outline-none max-h-[110px] disabled:opacity-50"
               />
-              <button
-                type="button"
-                onClick={handleFollowUpSubmit}
-                disabled={isWorking || !followUpInput.trim() || !project.plan}
-                aria-label="Send change request"
-                className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 ${
-                  isWorking || !followUpInput.trim() || !project.plan
-                    ? 'bg-[#232330] text-[#6B6B78] cursor-not-allowed'
-                    : 'bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] text-white shadow-[0_4px_16px_rgba(124,108,255,0.4)] hover:brightness-110 active:scale-95 cursor-pointer'
-                }`}
-              >
-                <ArrowUpIcon className="w-4 h-4" />
-              </button>
+              {isWorking ? (
+                <button
+                  type="button"
+                  onClick={handleStopBuild}
+                  aria-label="Stop building"
+                  title="Stop building"
+                  className="w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 bg-[#EF4444] hover:bg-[#DC2626] text-white shadow-[0_4px_16px_rgba(239,68,68,0.4)] active:scale-95 cursor-pointer"
+                >
+                  <StopIcon className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleFollowUpSubmit}
+                  disabled={!followUpInput.trim() || !project.plan}
+                  aria-label="Send change request"
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 ${
+                    !followUpInput.trim() || !project.plan
+                      ? 'bg-[#232330] text-[#6B6B78] cursor-not-allowed'
+                      : 'bg-gradient-to-br from-[#7C6CFF] to-[#9D7BFF] text-white shadow-[0_4px_16px_rgba(124,108,255,0.4)] hover:brightness-110 active:scale-95 cursor-pointer'
+                  }`}
+                >
+                  <ArrowUpIcon className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
         </aside>
       </div>
-      {historyPanel}
     </div>
   );
 }
